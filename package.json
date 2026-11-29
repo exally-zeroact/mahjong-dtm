@@ -1,0 +1,16 @@
+{
+  "name": "mahjong-dtm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "麻雀〜do the math〜 — 点数・待ち・成績・精算を1本で回す麻雀の計算アプリ（ブラウザだけ・全員アドレスでログイン）",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "kinshi": "node tests/kinshi-ji.test.mjs",
+    "db:guard": "node scripts/sql-guard.mjs supabase/schema.sql",
+    "db:apply": "node scripts/apply-schema.mjs",
+    "db:probe": "node scripts/apply-schema.mjs --probe",
+    "db:checks": "node tests/db-checks.live.mjs"
+  }
+}

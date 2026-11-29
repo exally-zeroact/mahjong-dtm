@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>麻雀〜do the math〜</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#14213D">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/gamen.css">
+<script src="js/supa-config.js"></script>
+<script src="js/env-badge.js"></script>
+<script src="vendor/supabase-2.112.4.js"></script>
+<script src="js/exally-login.js"></script>
+<script src="/js/sw-reg.js" defer></script>
+</head>
+<body>
+<!-- ホーム（絵 mahjong_home_v154 ①）・ログインは v18.3 で在る（右上） -->
+<header class="h-brand"><div><div class="h-n1">麻雀</div><div class="h-n2">〜do the math〜</div></div><span id="acct"></span></header>
+<main>
+<div id="hBand" class="obi obi-warn h-band" hidden>読めなかったので、この端末の覚えで出しています。最新でないかもしれません。<button class="btn-s h-band-b" type="button" id="hBandAgain">もう一度</button></div>
+<div id="tsuzuki" class="h-conts" hidden></div>
+<nav class="h-grid">
+  <a class="h-tile h-big" href="taikyoku.html"><span class="h-ic h-ic-kon">卓</span><span><span class="h-lb">対局</span><span class="h-sb">部屋を作る・入る</span></span></a>
+  <a class="h-tile" href="senseki.html"><span class="h-ic h-ic-kin">績</span><span><span class="h-lb">戦績</span><span class="h-sb">誰が勝っているか</span></span></a>
+  <a class="h-tile" href="machi.html"><span class="h-ic h-ic-midori">待</span><span><span class="h-lb">待ち読み</span><span class="h-sb">待ちと残り枚数</span></span></a>
+  <a class="h-tile" href="hayami.html"><span class="h-ic h-ic-ao">表</span><span><span class="h-lb">早見表</span><span class="h-sb">翻×符 → 点</span></span></a>
+  <a class="h-tile" href="league.html"><span class="h-ic h-ic-aka">リ</span><span><span class="h-lb">リーグ</span><span class="h-sb">順位表</span></span></a>
+</nav>
+</main>
+<script type="module" src="js/gamen-home.mjs"></script>
+</body>
+</html>

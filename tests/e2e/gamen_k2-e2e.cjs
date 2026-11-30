@@ -2,6 +2,7 @@
 // 形は gamen_pb-e2e.cjs の写し（偽の倉庫 /__rpc・本物の taikyoku.html・倉庫へは行かない）。偽の倉庫の mj_read 'history' は R.hist（組）を新しい順に limit 組・before_id（min_id より小さい組）で返す（schema.sql の history の形）。
 // 段：K1 一覧と［もっと見る］（上限なし）／K2 点の直しの取り消しが1回・2度目は出ない／K3 開始の取り消し＝hanchan_void untouched_after＝max_id
 //     K4 touched・hidden>0 は釦なし／K5 止まっている並びの門で止まる／K6 一覧の中に説明の字なし・読み直しで釦が消える
+//     K8（3l F5）この画面の写しに無い半荘（リーグの日・古い日）の組は「?回目」でなく「ほかの対局の半荘」
 // node gamen_k2-e2e.cjs <作業木> [--self] [--chromium]（既定 WebKit）・ONLY=K1,K3 で段を選ぶ
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), { pathToFileURL } = require('url');
@@ -221,6 +222,7 @@ async function run(br, port) {
     const grp = (R, rows, more = {}) => { const ids = rows.map(() => ++HID); const g = { group_id: 'g' + ids[0], min_id: ids[0], max_id: ids[ids.length - 1], at: '2026-11-29T03:04:00Z', actor_role: 'kan', actor_name: '鈴木', rows: rows.map((r, i) => ({ id: ids[i], col: null, ...r })), touched: {}, hidden: 0, ...more }; R.hist.push(g); return g; };
     // 倉庫で op を通し（他の端末の書き）、その行の形を返す
     const dbDo = (rid, ops) => { const R = DB.get(rid); const r = LIB.applyOps(R.st, ops, { roomRules: R.rules, now: NOW(), role: 'kan' }); if (!r.ok) throw new Error('dbDo ' + JSON.stringify(r.res)); R.st = r.state; R.st.rules = R.rules; R.read_ver++; R.lw = LW++; return R.st; };
+    const seatNm = (rid, H, s) => { const R = DB.get(rid), h = R.st.hanchans.find((x) => x.hanchan_id === H); return (R.st.members.find((m) => m.member_id === h.seats[s]) || {}).name; }; // 3m F8：点の行は席の人の名前
     const cellRow = (rid, H, seat, before) => { const h = DB.get(rid).st.hanchans.find((x) => x.hanchan_id === H); return { op: 'cell_set', tbl: 'cells', row_key: { hanchan_id: H, seat }, before_value: before, after_value: h.cells[seat], after_version: h.cell_ver[seat] }; };
     const open = async (rid, dev, { out, pre } = {}) => {
       mkRoom(rid, { kind: 'shared' });
@@ -257,7 +259,7 @@ async function run(br, port) {
       const A = await open('k2r', 'K2', { pre: (R) => { const v = R.st.hanchans[0].cell_ver[1]; dbDo('k2r', [{ op: 'cell_set', hanchan_id: 'h1', seat: 1, value: 25000, base_version: v }]); g = grp(R, [cellRow('k2r', 'h1', 1, 30000)]); } });
       await histPage(A.pg);
       let r = await rowsNow(A.pg);
-      ok('K2 行の字（1回目 席2 30,000→25,000）・［取り消す］が在る', r.length === 1 && r[0].t.includes('1回目 席2 30,000→25,000') && r[0].rv, r);
+      ok('K2 行の字（1回目 席2の人の名前 30,000→25,000＝3m F8）・［取り消す］が在る', r.length === 1 && r[0].t.includes('1回目 ' + seatNm('k2r', 'h1', 1) + ' 30,000→25,000') && !r[0].t.includes('席2') && r[0].rv, r);
       const hb = await A.pg.evaluate(() => { const b = document.querySelector('[data-rv]'); return { h: b.getBoundingClientRect().height, f: getComputedStyle(b).fontSize }; });
       ok('K2［取り消す］は 14px→36', hb.f === '14px' && Math.round(hb.h) === 36, hb);
       await A.pg.click('[data-rv="0"]');
@@ -296,7 +298,7 @@ async function run(br, port) {
       await histPage(A.pg);
       const r = await rowsNow(A.pg);
       ok('K4 2組とも出る', r.length === 2, r);
-      ok('K4 hidden 1 の点の直し（上）に［取り消す］は無い', r.length === 2 && r[0].t.includes('席1') && !r[0].rv, r);
+      ok('K4 hidden 1 の点の直し（上）に［取り消す］は無い', r.length === 2 && r[0].t.includes(seatNm('k4r', 'h1', 0)) && !r[0].rv, r);
       ok('K4 touched の開始（下）に［取り消す］は無い', r.length === 2 && r[1].t.includes('2回目 開始') && !r[1].rv, r);
     });
     await step('K5', async () => {
@@ -341,6 +343,34 @@ async function run(br, port) {
       ok('K7 供託だけの組＝回目 供託 0→1,000', r[0] && r[0].t.includes('回目 供託 0→1,000'), r[0]);
       ok('K7 一覧のどこにも op の名前（tobi_set・tobi_auto・kyotaku_set）が無い', !/tobi_set|tobi_auto|kyotaku_set/.test(all), all.slice(0, 200));
     });
+    await step('K8', async () => {
+      // 3l F5：mj_read history は部屋の全部＝写しに無い半荘 'hx'（開始・点・飛び賞）。回目は分からない＝「ほかの対局の半荘」・飛び賞の人は分からない＝「変更」
+      const A = await open('k8r', 'K8', { pre: (R) => {
+        grp(R, [{ op: 'hanchan_start', tbl: 'hanchans', row_key: { id: 'hx' }, before_value: null, after_value: null, after_version: 1 }, ...[0, 1, 2, 3].map((i) => ({ op: 'hanchan_start', tbl: 'cells', row_key: { hanchan_id: 'hx', seat: i }, before_value: null, after_value: 25000, after_version: 1 }))]);
+        grp(R, [{ op: 'cell_set', tbl: 'cells', row_key: { hanchan_id: 'hx', seat: 1 }, before_value: 25000, after_value: 30000, after_version: 2 }], { actor_name: null });
+        grp(R, [{ op: 'tobi_set', tbl: 'hanchans', row_key: { id: 'hx' }, col: 'tobi_to', before_value: { r: [] }, after_value: { r: [0] }, after_version: 3 }]);
+      } });
+      await histPage(A.pg); await waitFor(async () => (await rowsNow(A.pg)).length === 3, 6000);
+      const r = await rowsNow(A.pg), all = await A.pg.evaluate(() => document.getElementById('rHist').textContent);
+      ok('K8 開始＝ほかの対局の半荘 開始', r[2] && r[2].t.includes('ほかの対局の半荘 開始'), r.map((x) => x.t));
+      ok('K8 点＝ほかの対局の半荘 席2 25,000→30,000', r[1] && r[1].t.includes('ほかの対局の半荘 席2 25,000→30,000'), r[1]);
+      ok('K8 飛び賞＝ほかの対局の半荘 飛び賞 変更（人は分からない）', r[0] && r[0].t.includes('ほかの対局の半荘 飛び賞 変更'), r[0]);
+      ok('K8 名前を選ぶ前の人が直した組の「誰」＝名前なし（3m F8）', r[1] && r[1].t.includes('名前なし'), r[1]);
+      ok('K8 一覧に ? も null も無い', !/[?？]|null|undefined/.test(all), all.slice(0, 200));
+    });
+    await step('K8b', async () => {
+      // 3l F5 再触り：写しに在っても開いている日と違う日の半荘は「ほかの対局の半荘」・開いている日の半荘は n回目（2日目に1日目の半荘が「1回目」と出た）
+      const A = await open('k8b', 'K8b', { pre: (R) => {
+        const x = LIB.applyOps(R.st, [{ op: 'session_add', session_id: 's2', date: '2026-11-22', rate: 100 }, { op: 'table_add', table_id: 't2', session_id: 's2', label: '卓1' }, { op: 'table_seats', table_id: 't2', seats: SEATS }, { op: 'hanchan_start', hanchan_id: 'h2', table_id: 't2', seats: SEATS, cells: [40000, 30000, 20000, 10000] }], { roomRules: R.rules, now: '2026-11-22T00:00:00Z', role: 'kan' });
+        if (!x.ok) throw new Error('K8b op ' + JSON.stringify(x.res));
+        R.st = x.state; R.st.rules = R.rules;
+        grp(R, [{ op: 'hanchan_start', tbl: 'hanchans', row_key: { id: 'h1' }, before_value: null, after_value: null, after_version: 1 }]);
+        grp(R, [{ op: 'hanchan_start', tbl: 'hanchans', row_key: { id: 'h2' }, before_value: null, after_value: null, after_version: 1 }]);
+      } });
+      await histPage(A.pg); await waitFor(async () => (await rowsNow(A.pg)).length === 2, 6000);
+      const t = (await rowsNow(A.pg)).map((x) => x.t);
+      ok('K8b 違う日の半荘＝ほかの対局の半荘 開始・開いている日＝1回目 開始（1つずつ）', t.length === 2 && t.filter((s) => s.includes('ほかの対局の半荘 開始')).length === 1 && t.filter((s) => s.includes('1回目 開始')).length === 1, t);
+    });
   } catch (e) { fail++; bad.push('止まった: ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 4).join(' | ')); }
   for (const c of ctxs) await c.close().catch(() => {});
   return { pass, fail, bad };
@@ -356,6 +386,11 @@ const MUT = [
   { file: GR, from: "else if (r.tbl === 'hanchans' && r.col === 'tobi_to') {", to: "else if (false) {", name: '飛び賞の枝を外す（op の名前が出る）', only: 'K7' },
   { file: GR, from: "else if (r.col === 'lost_kyotaku') out.push(", to: "else if (false) out.push(", name: '供託の枝を外す', only: 'K7' },
   { file: GR, from: "if (!v.r.length) return 'なし';", to: "", name: '空の r を なし にしない', only: 'K7' },
+  { file: GR, from: 'if (table && ht && ht.session_id !== table.session_id) return null;', to: '', name: '違う日の半荘も n回目（3l F5 再触り）', only: 'K8b' },
+  { file: GR, from: "const histHan = (H) => { const n = histNo(H); return n === null ? 'ほかの対局の半荘' : n + '回目'; };", to: "const histHan = (H) => histNo(H) + '回目';", name: '写しに無い半荘も n回目（?回目・null回目）', only: 'K8' },
+  { file: GR, from: "if (!h) return null;\n    return v.r.map(", to: "return v.r.map(", name: '写しに無い半荘の飛び賞の人を ? で出す', only: 'K8' },
+  { file: GR, from: "return h && Number.isInteger(s) && h.seats[s] ? nameOf(h.seats[s]) : '席'", to: "return '席'", name: '3m F8 点の行を席の番号で出す', only: 'K2' },
+  { file: GR, from: "g.actor_name : '名前なし')", to: "g.actor_name : '—')", name: '3m F8 誰が無い組を — で出す', only: 'K8' },
   { file: GR, from: `'<div id="rHist">' + rows`, to: `'<div id="rHist"><p>押すと取り消します</p>' + rows`, name: '(台の確かめ) 説明の字を #rHist に足す', only: 'K6' },
 ];
 (async () => {

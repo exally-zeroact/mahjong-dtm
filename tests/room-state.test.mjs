@@ -636,6 +636,25 @@ console.log('■ S2 卓のレート・取り消した卓・終えた後の比べ
   ok('④前：卓ごとの点＝t2 の人は pt10×50/10', s.ten.m5 === s.pt10.m5 * 5 && s.ten.m1 === s.pt10.m1 * 10);
   ok('止め4：全員 Σ kei[r]×r/10 ＝ 精算の点', Object.keys(s.ten).every((m) => Object.entries(bd.by[m].kei).reduce((a, [r, v]) => a + v * Number(r) / 10, 0) === s.ten[m]), J(bd.by));
   ok('止め4：rates は数えた卓のレート（小さい順）・回数は3卓とも', J(bd.rates) === J([50, 100]) && bd.count === 3 && bd.tables === 3);
+  // 3n：数える物が無い開催の頭＝次に入れる卓（鎖の最後・取り消していない）のレート・none は入れない
+  {
+    const e0 = base();
+    ok('3n 半荘0回・枚なし → rates は卓のレート [100]（「レートなし」と出さない）', J(sessionBreakdown(e0, 's1').rates) === J([100]), J(sessionBreakdown(e0, 's1').rates));
+    const ez = applyOps(e0, [{ op: 'extra_add', table_id: 't1', member_id: 'm1', kind: 'chip', add: 1 }, { op: 'extra_add', table_id: 't1', member_id: 'm1', kind: 'chip', add: -1 }]).state;
+    ok('3n 枚を打って 0 に戻した卓（値0の行だけ）→ [100]', J(sessionBreakdown(ez, 's1').rates) === J([100]), J(sessionBreakdown(ez, 's1').rates));
+    const TN = '00000000-0000-4000-8000-00000000003a', TM = '00000000-0000-4000-8000-00000000003b';
+    const R0 = T(e0, 't1').rules;
+    const sp = applyOps(ez, [{ op: 'table_rules', table_id: 't1', new_table_id: TN, rules: { ...R0, rate: 100, uma: [30, 10, -10, -30] } }], { direct: true, role: 'kan' });
+    ok('3n ルール変更で分けた後・半荘0回 → [100]（新しい卓は session）', sp.ok && J(sessionBreakdown(sp.state, 's1').rates) === J([100]), sp.ok ? J(sessionBreakdown(sp.state, 's1').rates) : J(sp.res));
+    const sp2 = applyOps(ez, [{ op: 'table_rules', table_id: 't1', new_table_id: TM, rules: { ...R0, rate: 200 } }], { direct: true, role: 'kan' });
+    ok('3n 分けてレート 200 にした後・半荘0回 → [200]（前の卓 100 は鎖の最後でないので入れない）', sp2.ok && J(sessionBreakdown(sp2.state, 's1').rates) === J([200]), sp2.ok ? J(sessionBreakdown(sp2.state, 's1').rates) : J(sp2.res));
+    const sh = sp.ok ? applyOps(sp.state, [{ op: 'hanchan_start', hanchan_id: 'h1', table_id: TN, seats: SEATS, cells: C }]) : null;
+    ok('3n 分けた後に半荘を入れた → [100]・回数1', sh && sh.ok && J(sessionBreakdown(sh.state, 's1').rates) === J([100]) && sessionBreakdown(sh.state, 's1').count === 1, sh && J(sh.res));
+    const nn = clone(e0); T(nn, 't1').rate_mode = 'none';
+    ok('3n レートなしの卓だけ・半荘0回 → []（頭は「レートなし」のまま）', J(sessionBreakdown(nn, 's1').rates) === '[]');
+    const vv = applyOps(e0, [{ op: 'table_edit', table_id: 't1', voided: true }]).state;
+    ok('3n 取り消した卓は入れない → []', J(sessionBreakdown(vv, 's1').rates) === '[]', J(sessionBreakdown(vv, 's1').rates));
+  }
   // ④取り消した卓は精算・未入力・レートなしに入らず、番号はずれない（卓1＝取り消した卓・卓2＝未入力の卓）
   const sv = mk([hsT('h2b', 't2', S2, [40000, 30000, 20000, 9000])]);
   T(sv, 't1').voided = true; T(sv, 't3').rate_mode = 'none'; T(sv, 't3').voided = true;
@@ -980,7 +999,7 @@ console.log("■ 2c-2d1 リーグの op 3つ・③' は who_league が same か 
     J(KEYS_OF('league_owner_set')) === J(['league_id']));
   ok('リーグの op は PERSON_OPS（direct）・WHO＝kan/none/owner・RE＝no/no/no（A31）', LEAGUE_OPS.every((n) => PERSON_OPS.includes(n)) && J(LEAGUE_OPS.map((n) => WHO[n])) === J(['kan', 'none', 'owner']) && J(LEAGUE_OPS.map((n) => RE[n])) === J(['no', 'no', 'no']));
   const SKIP = OP_NAMES.filter((n) => !ROLE_AT_GATE(n)).sort();
-  ok("③' を飛ばす op＝9つ（session_add・session_edit・table_add・table_edit・table_seats・hanchan_seats・member_rename・member_active・league_save）", J(SKIP) === J(['hanchan_seats', 'league_save', 'member_active', 'member_rename', 'session_add', 'session_edit', 'table_add', 'table_edit', 'table_seats']), J(SKIP));
+  ok("③' を飛ばす op＝10（session_add・session_edit・table_add・table_edit・table_seats・table_rules（A35）・hanchan_seats・member_rename・member_active・league_save）", J(SKIP) === J(['hanchan_seats', 'league_save', 'member_active', 'member_rename', 'session_add', 'session_edit', 'table_add', 'table_edit', 'table_rules', 'table_seats']), J(SKIP));
   const LC = { op: 'league_create', league_id: L1, name: 'リーグ', date_from: '2026-11-01', date_to: null, rank_by: 'pt', min_games: 0, players_main: 4, rules: {}, rules_alt: null };
   const cases = [
     ["league_save を nyu（who_plain none）→ ③' で止めない＝ok（L は倉庫だけ）", [{ op: 'league_save', league_id: L1, base_version: 1 }], { role: 'nyu' }, 'ok'],
@@ -1093,7 +1112,26 @@ console.log('■ C4 途中でルールを変える（c4_sadame v3.3 §2・§3・
   ok('C4 T1 num の卓（50）→ rules.rate 100（session）＝実際のレートが違う＝移さず残す', (() => { const r = applyOps(n50, [tr(R2)], K); return r.ok && Tb(r.state, 't1').split_same === false && X(r.state, 't1', 'm1').value === 3; })());
   // 鍵違い・合計0でない
   const odd = run(st0, [ea('m3', 2)]);
-  ok('C4 鍵違い（チップ単価）で合計≠0 → bad at extras・kind chip', (() => { const r = applyOps(odd, [tr({ ...rules, uma: [30, 10, -10, -30], chip_pt10: 10 })], K); return err(r) === 'bad@extras' && r.res.kind === 'chip'; })());
+  // A35 §7-5（v2.1）：合計≠0 でも止めない・枚は前の卓（t1）に残る・新しい卓は0行・split_same false・鎖は前の卓が合わない（extrasOk false）→ t1 を extra_set で直すと合う
+  const oddR = { ...rules, uma: [30, 10, -10, -30], chip_pt10: 10 };
+  const od = applyOps(odd, [tr(oddR)], K);
+  const nX = (x, t) => x.extras.filter((e) => e.table_id === t);
+  const sumX = (x, t, k) => nX(x, t).filter((e) => e.kind === k).reduce((a, e) => a + e.value, 0);
+  ok('C4 鍵違い（チップ単価）で合計≠0 → ok（A35 §7 合計0の門なし）・t1 の枚は n 3・合計 +2 のまま・新しい卓は0行・split_same false', od.ok && nX(od.state, 't1').length === 3 && sumX(od.state, 't1', 'chip') === 2 && nX(od.state, T2).length === 0 && Tb(od.state, 't1').split_same === false && Tb(od.state, 't1').next_table_id === T2, J(od.res));
+  const ocv = od.ok ? chainView(od.state, T2) : null;
+  ok('C4 鍵違い合計≠0 の後：chainView extrasOk false・parts[0]（t1）chipSum 2・新しい卓 parts[1] は合う', ocv && ocv.extrasOk === false && ocv.parts[0].table_id === 't1' && ocv.parts[0].chipSum === 2 && ocv.parts[1].extrasOk === true, ocv && J([ocv.extrasOk, ocv.parts.map((v) => [v.table_id, v.chipSum, v.extrasOk])]));
+  const ofix = od.ok ? applyOps(od.state, [{ op: 'extra_set', table_id: 't1', member_id: 'm3', kind: 'chip', value: 0, base_version: X(od.state, 't1', 'm3').version }]) : null;
+  ok('C4 前の卓 t1 を extra_set で 0 に直す → ok・chainView extrasOk true（A35 §7-2）', ofix && ofix.ok && chainView(ofix.state, T2).extrasOk === true, ofix && J(ofix.res));
+  // 同じ形を合計0の自由な項目（c:ko）で：片方だけ +1 → 鍵違いの区切り ok・t1 に残る・合わない → t1 を直すと合う
+  const KO = [{ id: 'ko', name: 'コイン', pt10: 5, sum0: true }];
+  const cR = { ...umaR([30, 10, -10, -30]), tane_custom: KO };
+  const cst = run(base(cR), [hs('h1', [40000, 30000, 20000, 10000]), ea('m1', 3), ea('m2', -3), { op: 'extra_add', table_id: 't1', member_id: 'm1', kind: 'c:ko', add: 1 }]);
+  const cd = applyOps(cst, [tr({ ...cR, chip_pt10: 10 })], K);
+  ok('C4 c:ko 片方だけ +1 で鍵違い → ok・c:ko の行は t1 に残る（+1）・新しい卓は0行・split_same false', cd.ok && sumX(cd.state, 't1', 'c:ko') === 1 && nX(cd.state, T2).length === 0 && Tb(cd.state, 't1').split_same === false, J(cd.res));
+  const ccv = cd.ok ? chainView(cd.state, T2) : null;
+  ok('C4 c:ko の後：chainView extrasOk false（t1 の c:ko が合わない）', ccv && ccv.extrasOk === false && ccv.parts[0].extrasOk === false, ccv && J(ccv.parts.map((v) => [v.table_id, v.extrasOk])));
+  const cfix = cd.ok ? applyOps(cd.state, [{ op: 'extra_set', table_id: 't1', member_id: 'm1', kind: 'c:ko', value: 0, base_version: X(cd.state, 't1', 'm1', 'c:ko').version }]) : null;
+  ok('C4 t1 の c:ko を extra_set で 0 → ok・chainView extrasOk true', cfix && cfix.ok && chainView(cfix.state, T2).extrasOk === true, cfix && J(cfix.res));
   ok('C4 鍵同じなら合計≠0 でも区切れる（移すだけ・お金は変わらない）', applyOps(odd, [tr(R2)], K).ok);
   // follow
   ok('C4 follow 無しの hanchan_start が区切られた卓 → bad at table_id', err(applyOps(a.state, [hs('h2', [10000, 20000, 30000, 40000])])) === 'bad@table_id');
@@ -1274,6 +1312,26 @@ console.log('■ D2 リーグの頁の写し scope（d2_sadame v1.1 §2）');
   ]) {
     const r = applyOps(st, ops, { now: '2026-11-23T21:00:00+09:00', ...o });
     ok(name, ES(r) === want && (r.ok || r.state === st) && J(sd) === keepSd, ES(r));
+  }
+  // A35 §2（a35_sadame v1.1）：table_rules の役と締めの門（倉庫 mj_w_t の mj_w_role・1-3 と同じ順＝卓→役→送り直し→取り消し→締め→rules）
+  const NT = '00000000-0000-4000-8000-0000000000e1', RU = { ...main, uma: [20, 10, -10, -20] };
+  const trA = (tid, R = RU) => ({ op: 'table_rules', table_id: tid, new_table_id: NT, rules: R });
+  const E3 = (r) => (r.ok ? 'ok' : r.res.err + (r.res.at ? '@' + r.res.at : '') + (r.res.table_id ? '@' + r.res.table_id + '/' + r.res.session_id : '') + (r.res.need ? ':' + r.res.need : ''));
+  const lgO = (() => { const x = structuredClone(base()); x.sessions.find((y) => y.session_id === 's1').league_id = LG; return x; })();
+  const sdVt = (() => { const x = structuredClone(sd); x.tables.find((t) => t.table_id === 'u1').voided = true; return x; })();
+  for (const [name, st, ops, o, want] of [
+    ['A35 リーグの日・L（scope isL）・役 nyu → ok（kan は要らない）', a.state, [trA('u1')], { scope: scD }, 'ok'],
+    ['A35 リーグの日・scope で L でない → mj_role:L', a.state, [trA('u1')], { scope: { ...scD, isL: false } }, 'mj_role:L'],
+    ['A35 リーグの日・締めた日 → settled@u1/d1', sd, [trA('u1')], { scope: scD }, 'settled@u1/d1'],
+    ['A35 締めた日でも rules が壊れていれば先に settled（rules の前）', sd, [trA('u1', { bad: 1 })], { scope: scD }, 'settled@u1/d1'],
+    ['A35 締めた日の取り消した卓は bad@table_id（取り消しが締めの前）', sdVt, [trA('u1')], { scope: scD }, 'bad@table_id'],
+    ['A35 scope でなくても日に league_id・締めた日 → settled@t1/s1', lgS, [trA('t1')], { role: 'kan' }, 'settled@t1/s1'],
+    ['A35 scope でない league_id の日・役 nyu → 通す（倉庫が決める）', lgO, [trA('t1')], {}, 'ok'],
+    ['A35 ふつうの日・役 nyu → mj_role:kan（今まで通り）', base(), [trA('t1')], {}, 'mj_role:kan'],
+    ['A35 ふつうの日・役 kan → ok・締めた後でも ok（ふつうの日に締めの門は無い）', shut(base(), 's1'), [trA('t1')], { role: 'kan' }, 'ok'],
+  ]) {
+    const r = applyOps(st, ops, { now: '2026-11-23T21:00:00+09:00', direct: true, ...o });
+    ok(name, E3(r) === want && (r.ok || r.state === st), E3(r));
   }
 }
 console.log('■ P5 分けた読み（p5_sadame v1.3 §3＝loaded・unloaded・readArgs）');

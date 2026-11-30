@@ -92,6 +92,8 @@ const diffText = (d) => Math.abs(d).toLocaleString('ja-JP') + (d > 0 ? ' 多い'
 const fmt = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toLocaleString('ja-JP');
 const fmtPt = (pt10) => (pt10 > 0 ? '+' : pt10 < 0 ? '−' : '') + (Math.abs(pt10) / 10).toFixed(1);
 const fmtCnt = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
+// 3n：鎖の区切りの1つの部分の名（半荘が0の部分＝「0回目」「回なし」と言わない）。from＝その部分の最初の回の番・upto＝最後の回の番（半荘0なら from−1）
+const partName = (from, upto) => (upto >= from ? null : from === 1 ? 'ルールを変える前' : (from - 1) + '回目の後');
 const sign = (n) => (n > 0 ? 'plus' : n < 0 ? 'minus' : 'zero');
 const BIG_TEXT = '数が大きすぎて計算できません'; // A18 §2：safe の外の額は出さない（窓・精算）
 const md = (d) => (d ? Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) : '');
@@ -1146,8 +1148,9 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if ((v.parts || [v]).some((p) => (p.missing || []).some((m) => m.what === 'yaki_old'))) bad.push('前の形のやきとりの枚数が残っているので、やきとりを数えられません');
     // C4 §3b：鎖の前の卓（鍵が違う区切りで残した枚）の合計が合わない＝精算は今の extrasOk の止め（ここは字だけ）
     for (const [i, p] of (v.parts || []).slice(0, -1).entries()) {
-      for (const { kind, label } of KINDS) if (p.used[kind] && p[kind + 'Sum'] !== 0) bad.push(v.splits[i].upto + '回目までの' + label + 'の合計が ' + fmtCnt(p[kind + 'Sum']) + ' 合いません');
-      for (const c of p.cust || []) if (c.ng) bad.push(v.splits[i].upto + '回目までの' + c.name + 'の合計が ' + fmtCnt(c.sum) + ' 合いません');
+      const pf = (partName(i === 0 ? 1 : v.splits[i - 1].upto + 1, v.splits[i].upto) || v.splits[i].upto + '回目まで') + 'の'; // 3n：半荘0の部分は「0回目までの」にしない
+      for (const { kind, label } of KINDS) if (p.used[kind] && p[kind + 'Sum'] !== 0) bad.push(pf + label + 'の合計が ' + fmtCnt(p[kind + 'Sum']) + ' 合いません');
+      for (const c of p.cust || []) if (c.ng) bad.push(pf + c.name + 'の合計が ' + fmtCnt(c.sum) + ' 合いません');
     }
     if (bad.length) return '<p class="r-check bad">' + esc(bad.join('・')) + '</p>';
     const okParts = [];
@@ -1247,8 +1250,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       : s.kind === 'retry' ? 'つながりませんでした。電波を確かめてもう一度押してください。' : ruleErrText(d || { err: s.err });
     rerender(); kick();
   }
-  const ruleErrText = (r) => (r && r.err === 'bad' && r.at === 'extras' ? '前のルールのチップ等を合計0にしてから変えてください'
-    : 'ルールを変えられません（' + (HELD_WHY[r && r.err] || (r && r.err) || '?') + '）');
+  const ruleErrText = (r) => 'ルールを変えられません（' + (HELD_WHY[r && r.err] || (r && r.err) || '?') + '）'; // A35 §7-4：倉庫・lib はルール変えをチップ等で止めない（bad at extras の字は無い）
   function ruleDone(next) {
     const was = table.table_id;
     st = next; save(KEYR, st);
@@ -2238,7 +2240,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       if (v.parts.length < 2) continue;
       v.parts.forEach((p, i) => {
         const from = i === 0 ? 1 : v.splits[i - 1].upto + 1, upto = i < v.splits.length ? v.splits[i].upto : v.rows.length;
-        const range = i === v.parts.length - 1 ? from + '回目から' : from === upto ? from + '回目' : upto < from ? '回なし' : from + '〜' + upto + '回目';
+        const range = i === v.parts.length - 1 ? from + '回目から' : from === upto ? from + '回目' : upto < from ? partName(from, upto) + '（半荘なし）' : from + '〜' + upto + '回目'; // 3n
         const fix = i < v.splits.length && !v.splits[i].same && st.extras.some((e) => e.table_id === p.table_id);
         h += '<p class="sec" data-part="' + i + '">' + esc(range) + '</p><div class="list" data-part-t="' + esc(p.table_id) + '">';
         for (const w of p.windows) {
@@ -2247,13 +2249,15 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
           for (const { kind, label } of KINDS) if (p.used[kind] && !fix) bits.push(label + ' ' + fmtCnt(w[kind]) + '枚');
           h += '<div class="li"><span class="b">' + esc(w.name) + '</span><span class="li-v">' + esc(bits.join('・')) + '</span></div>';
           if (!fix || room.closed) continue;
-          for (const { kind, label } of KINDS) {
-            if (!p.used[kind]) continue;
+          // A35 §7-4b：前の卓の［直す］＝チップ・祝儀（使う物）＋合計0の自由な項目（c:<id>・外へ払う種は出さない）。値は窓の枚／種の by
+          const fk = KINDS.filter(({ kind }) => p.used[kind]).map(({ kind, label }) => ({ kind, label, n: w[kind] }))
+            .concat((p.cust || []).filter((c) => c.sum0).map((c) => ({ kind: c.kind, label: c.name, n: c.by[w.member_id] || 0 })));
+          for (const { kind, label, n } of fk) {
             const on = fixing && fixing.t === p.table_id && fixing.m === w.member_id && fixing.kind === kind;
             const key = esc(p.table_id + '|' + w.member_id + '|' + kind);
-            h += '<div class="li li-sub" data-fixrow="' + key + '"><span>' + label + '</span><span class="li-v">' + (on
-              ? '<input class="box" id="sFixV" inputmode="numeric" value="' + esc(fmtCnt(w[kind])) + '" autocomplete="off" aria-label="' + esc(w.name) + 'の' + label + 'の枚"><button type="button" class="btn-s" id="sFixNeg" aria-label="＋−を替える">±</button><button type="button" class="btn-s" id="sFixGo">入れる</button>'
-              : '<b class="r-fixv">' + fmtCnt(w[kind]) + '</b>枚<button type="button" class="btn-s" data-fix="' + key + '"' + (closingOn() || goHome ? ' disabled' : '') + '>直す</button>') + '</span></div>';
+            h += '<div class="li li-sub" data-fixrow="' + key + '"><span>' + esc(label) + '</span><span class="li-v">' + (on
+              ? '<input class="box" id="sFixV" inputmode="numeric" value="' + esc(fmtCnt(n)) + '" autocomplete="off" aria-label="' + esc(w.name) + 'の' + label + 'の枚"><button type="button" class="btn-s" id="sFixNeg" aria-label="＋−を替える">±</button><button type="button" class="btn-s" id="sFixGo">入れる</button>'
+              : '<b class="r-fixv">' + fmtCnt(n) + '</b>枚<button type="button" class="btn-s" data-fix="' + key + '"' + (closingOn() || goHome ? ' disabled' : '') + '>直す</button>') + '</span></div>';
           }
         }
         h += '</div>';

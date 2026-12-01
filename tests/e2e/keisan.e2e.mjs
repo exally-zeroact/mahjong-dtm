@@ -428,6 +428,25 @@ async function rulesMemo() {
   s = (await sent(c.p))[0];
   ok('覚え⑥ 覚え無し→今と同じ 4人 25000・レート 100', s.players === 4 && s.start_pts === 25000 && s.rate === 100 && c.errs.length === 0);
   await c.ctx.close();
+  // yon3 v1.1 §4：［4人3打ち］＝players 4・yon3 true・覚えは '4y'（無ければ '4'＋yon3）・他の釦は yon3 を消す
+  const Y4 = `#cRules [data-players='"4y"']`;
+  c = await memoOpen({ mj_my_rules: { ok: true, rules: { 3: M3, 4: M4, '4y': { ...M4, start_pts: 45000, return_pts: 45000, yon3: true } }, last: '4y' } });
+  await toRules(c.p);
+  s = (await sent(c.p))[0];
+  ok('覚え⑧ last 4y→4人3打ちの覚え（45000・yon3 true）', s.players === 4 && s.yon3 === true && s.start_pts === 45000, JSON.stringify([s.players, s.yon3, s.start_pts]));
+  await c.ctx.close();
+  c = await memoOpen({ mj_my_rules: { ok: true, rules: { 3: M3, 4: { ...M4, start_pts: 45000, return_pts: 45000 } }, last: 4 } });
+  await toRules(c.p);
+  await c.p.click(Y4);
+  s = (await sent(c.p))[0];
+  ok('覚え⑧b 4y の覚え無し→［4人3打ち］で4人の覚え 45000＋yon3 true（止め5）', s.players === 4 && s.yon3 === true && s.start_pts === 45000 && s.rate === 50, JSON.stringify([s.players, s.yon3, s.start_pts, s.rate]));
+  await c.ctx.close();
+  c = await memoOpen({ mj_my_rules: { ok: true, rules: { 3: M3, 4: M4, '4y': { ...M4, start_pts: 45000, return_pts: 45000, yon3: true } }, last: '4y' } });
+  await toRules(c.p);
+  await c.p.click('#cRules [data-players="4"]');
+  s = (await sent(c.p))[0];
+  ok('覚え⑧c 4人3打ち→［4人］＝4人の覚え 30000・yon3 の鍵が無い', s.players === 4 && !('yon3' in s) && s.start_pts === 30000, JSON.stringify([s.players, s.yon3, s.start_pts]));
+  await c.ctx.close();
 }
 
 async function run() {
@@ -483,9 +502,9 @@ const BREAKS = [
   ['js/kenban.mjs', "if (fresh) { neg = fresh === 'neg';", "if (fresh) { neg = false;", 'ルール 入ってすぐの − を数の符号にしない'],
   ['js/kenban.mjs', "const close = (keepSp) => { const x = inp; inp = null; kp.hidden = true; if (sp && !keepSp) sp.hidden = true;", "const close = (keepSp) => { const x = inp; inp = null; kp.hidden = true; if (sp) sp.hidden = true;", 'ルール 箱から外れて閉じる時に下の空きを消す（入切が押せない）'],
   ['js/kenban.mjs', "kp.addEventListener('click', (ev) => { ev.stopPropagation();", "kp.addEventListener('click', (ev) => {", 'ルール 鍵の click を外へ出す（↓ で描き直して focus が飛ぶ）'],
-  ['js/gamen-taikyoku.mjs', 'if (st.unread || st.bad.includes(n)) memo();', '', '覚え 読めない時に帯を出さない'],
+  ['js/gamen-taikyoku.mjs', 'if (st.unread || st.bad.includes(c === \'4y\' ? c : n)) memo();', '', '覚え 読めない時に帯を出さない'],
   ['js/rules-memory.mjs', 'for (const k of HIDDEN) r[k] = d[k];', '', '覚え 隠した鍵を新しいルールにしない（gosha を持ち越す）'],
-  ['js/gamen-taikyoku.mjs', 'rules: st.memory[n] || { ...defaultRules(n), rate: 100 }', 'rules: st.memory[n] || { ...defaultRules(n) }', '覚え 既定のレートを null（なし）にする'],
+  ['js/gamen-taikyoku.mjs', 'rules: st.memory[c] || { ...defaultRules(n), rate: 100, ', 'rules: st.memory[c] || { ...defaultRules(n), ', '覚え 既定のレートを null（なし）にする'],
   ['js/gamen-taikyoku.mjs', '  reread = true; //', '  rulesCtl = null; reread = true; //', '覚え 作った後に rulesCtl を捨てる'],
   ['js/gamen-taikyoku.mjs', 'const MEMO_MS = 5000;', 'const MEMO_MS = 600000;', '覚え 読みを切らない'],
   ['js/gamen-rules.mjs', "if (m && typeof m === 'object') {", 'if (false) {', '覚え 人数を押しても覚えを出さない'],

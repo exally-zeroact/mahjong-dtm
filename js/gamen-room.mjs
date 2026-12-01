@@ -1032,11 +1032,18 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     setTable(t); takuNote = null; takuMsg = null; pmErr = null; ruleNote = null; takuPick = false;
     render();
   }
-  // ［＋卓］＝table_add（名は「卓n」・n＝その日の卓の数+1・alt はもう一方の卓）。並びに積む（L でない・alt の無い日は写しで弾く＝lib §2）
+  // 3r：［＋卓］の名＝その日の頭の卓（ルール変更の続きの行は数えない・取り消した頭は入れる＝［戻す］で同じ名が2つにならない）の名に無い一番小さい「卓n」
+  function nextTakuLabel(sid) {
+    const used = new Set(st.tables.filter((t) => t.session_id === sid && !st.tables.some((x) => x.next_table_id === t.table_id)).map((t) => t.label));
+    let k = 1;
+    while (used.has('卓' + k)) k++;
+    return '卓' + k;
+  }
+  // ［＋卓］＝table_add（名は nextTakuLabel・alt はもう一方の卓）。並びに積む（L でない・alt の無い日は写しで弾く＝lib §2）
   function addTaku(alt) {
     if (!table || writeBlocked()) return;
     const sid = table.session_id, tid = uuid();
-    const op = { op: 'table_add', table_id: tid, session_id: sid, label: '卓' + (st.tables.filter((t) => t.session_id === sid).length + 1) };
+    const op = { op: 'table_add', table_id: tid, session_id: sid, label: nextTakuLabel(sid) };
     if (alt) op.alt = true;
     takuPick = false;
     const r = commit([op]);
@@ -1480,7 +1487,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (!delUi.open) h += '<button class="btn btn-aka-line" id="rDelRoom">部屋を消す</button>';
     else {
       const n = unsentN();
-      h += '<p class="setsumei" id="rDelQ">部屋を消すと、入っていた人も誰も開けなくなります。消した部屋は戻せません。</p>' +
+      h += '<p class="setsumei" id="rDelQ">部屋を消すと、入っていた人も誰も開けなくなります。消した部屋は戻せません。この部屋の半荘は全員の戦績から消えます。</p>' +
         (n ? '<p class="setsumei" id="rDelUnsent">この端末のまだ送れていない点 ' + n + '組も消えます。</p>' : '') +
         '<button class="btn btn-aka" id="rDelGo">部屋を消す</button>' +
         '<button class="btn btn-line" id="rDelNo">やめる</button>';

@@ -31,9 +31,10 @@
  *   入力・人を選ぶは開いた時の table_id に結ぶ（保存はその卓へ）・± のまとめの鍵は 卓|人|種（流す時もその卓へ）。
  * L でない入の1回目（§3 止め1）：リーグの日で L でない人は、半荘0本の卓でも table_seats を送らない（席は hanchan_start の seats だけ）。
  */
-import { emptyState, applyOps, tableView, chainView, tableChain, needOf, WHO, sessionSeisan, sessionBreakdown, tenChanged, tableRate, rateModeOf, checkEntry, pickSession, sessionSig, migrateState, readArgs, sessionOfRef, roomGate, gateText, orderIdx, canon, tobiUsed, yakiUsed, yakiR, yakiV, OPS_MAX, CELL_MAX, LOST_MAX } from '../lib/room-state.mjs';
+import { emptyState, applyOps, tableView, chainView, tableChain, needOf, WHO, sessionSeisan, sessionBreakdown, tenChanged, tableRate, rateModeOf, checkEntry, pickSession, sessionSig, migrateState, readArgs, sessionOfRef, roomGate, gateText, orderIdx, canon, tobiUsed, yakiUsed, yakiR, yakiV, OPS_MAX, CELL_MAX, LOST_MAX, sameKey } from '../lib/room-state.mjs';
 import { heldInfo, outboxStep, retryDelay, holdHead, dropHead, canSend, heldClosed, aizuSendV, aizuReadV, AIZU_GAP_MS, unholdBusy, heldAny, stripOldHuman } from '../lib/outbox.mjs';
 import { fromMarks, marksFromOrder, sameTie, tapMark, labels } from '../lib/kamicha.mjs';
+import { poolMap, seatBusy } from '../lib/read-pool.mjs'; // 4l：倉庫の読みの席（人ごとに同時4本）を踏まない並べ読み
 import { orderCovered } from '../lib/needs-order.mjs'; // A13 §6：保存した人が見た同点の組だけ ton_order が効く
 import { nameKey } from '../lib/name-key.mjs';
 import { leagueRank, tableChains, tableRank, completeOf } from '../lib/league-rank.mjs'; // D3（d3_sadame v1.3）：リーグの途中経過
@@ -46,6 +47,7 @@ import { pickStart } from './rules-memory.mjs'; // A20 §1-7：途中で人数�
 import { rulesOk } from '../lib/rules.mjs';
 import { comboOf, playersLabel } from '../lib/players-label.mjs'; // yon3 v1.1 §4 止め2・止め6
 import { mulS } from '../lib/safe-int.mjs'; // A18 §2：画面で掛けない（safe の外は null）
+import { fitNums } from './fit-num.mjs'; // 4g：窓と表の大きい数が枠を越える時だけ縮める
 import { wireKeypad } from './kenban.mjs'; // A17：点の鍵盤も A8 の部品（−→1→0 で −10・入っている数は最初の数で置き換え・他の釦を押しても下の空きを残す）
 
 const WRITE_READY = true; // 2d：倉庫の mj_read が入った（送る所は sendOutbox・直に送るのは開催の始めの startShared だけ）
@@ -181,6 +183,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   let pmErr = null;       // チップ等の［−］［＋］が弾かれた時の字（黙らない・v1.1）
   // mochi v4.7 §4：［対局前の得点 ▾］＝開いているか・打ちかけ { tid, vals: { member_id: 字 }, rate: 字, adding: 字|null }（描き直しで残す・頁の中だけ）・弾かれた時の字
   let mochiOpen = false, mochiForm = null, mochiMsg = null;
+  const backH = { busy: false, p: null, msg: null, key: null }, mochiBackH = { busy: false, p: null, msg: null }; // 3x R3：消した人を戻す直送の押し中・字（選ぶ頁・対局前の得点）
   let dropAllAsk = false; // P6g §3：［全部捨てる］の確かめの段
   const HELD_GATE = '止まっている点を先に片付けてください'; // P6g §4 書きの門の字
   // K-2（k2scr_sadame v3.1 §1・§3）：［変更履歴］の頁＝{ groups, more, next, loading, err }（頁の中だけ・保存しない）・帯の字・送りを待っている組
@@ -236,6 +239,8 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   let pendingStart = null; // 並びを送り切ってから始める続き
   let shownTag = null;
   let syncAgain = false;   // 送り・読みの最中に頼まれた読み直し（1本が終わったら読む）
+  // 4i（4i_sadame v6.1）：solo は開いた時に最初の読みを待つ（firstWait）＝読めた直後だけ開催を作る・押した時に端末だけで作るのは known()&&(offline()||fresh()) の時だけ
+  let firstWait = false, firstTimer = null, pendingFirst = null, okAt = 0, psTimer = null;
   // ── 2c-2f 合図（2c2f_sadame v1.2 §2）：合図は読む切っ掛けを足すだけ（10秒の読み・見えた時・online・開いた時・30秒の札はそのまま） ──
   let chan = null, chanUp = false;       // 今入っている合図の管と、それが SUBSCRIBED か
   let lastReadAt = 0, gapTimer = null;   // 読みの始め（始めと始めの間を AIZU_GAP_MS 空ける・間が足りない読みは捨てずに遅らせる）
@@ -422,7 +427,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (!x.voided && x.cells.some((v) => v === null)) {
       startEntry(x.hanchan_id);
       const other = [];
-      entry.seats.forEach((m, i) => { const t = typed(m); if (t === null) return; if (x.cells[i] === null) entry.cells[i] = boxNum(t); else if (x.cells[i] !== t) other.push(nameOf(m) + ' ' + x.cells[i].toLocaleString('ja-JP') + '点'); });
+      entry.seats.forEach((m, i) => { const t = typed(m); if (t === null) return; if (x.cells[i] === null) entry.cells[i] = boxNum(t); else if (x.cells[i] !== t) other.push(nameOf(m) + ' ' + boxNum(x.cells[i]) + '点'); });
       if (!entry.yakiR.length && p.yakiR.length) entry.yakiR = yakiMove(p.yakiR, p.seats, entry.seats); // A29 §5：他の端末がやきとりを付けていなければ打った印を入れる（付けていればその印＝空いた箱だけ埋める点と同じ）
       entry.note = other.length ? '他の端末が先に ' + no + '回目を入れました（' + other.join('・') + '）' : '他の端末が先に ' + no + '回目を始めました。空いた所に打った点を入れました。';
     } else {
@@ -439,7 +444,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (syncAgain && !stopped) { syncAgain = false; if (sync()) return; } // sync の終わりでまた kick される（読みの間が足りず遅らせた時は送りを先に）
     if (pendingStart) {
       if (heldInfo(outbox) || ndAt() >= 0 || stopped) { pendingStart = null; startMsg = null; rerender(); return; }
-      if (!outbox.length) { const t = pendingStart; pendingStart = null; startShared(t); return; }
+      if (!outbox.length) { const t = pendingStart; pendingStart = null; clearTimeout(psTimer); psTimer = null; startShared(t); return; }
     }
     if (pendingRule) { // C4：並びを送り切ってから table_rules
       if (heldInfo(outbox) || ndAt() >= 0 || stopped) { pendingRule = null; ruleMsg = null; rerender(); }
@@ -450,7 +455,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
 
   /* 読みの返しを写しへ（返し＝'ok' 置き換えた｜'same'｜'skip' 読めたが置き換えない｜'fail'｜'login'｜'gone'） */
   // D3 §2：読みのたびに「全部読めたか」を決め直す（置き換えた 'ok' だけ true・same はそのまま・他は false）
-  function takeRead(res) { const k = takeRead0(res); if (LG) lgDone = completeOf(lgDone, { res, took: k }); return k; }
+  function takeRead(res) { const k = takeRead0(res); if (LG) lgDone = completeOf(lgDone, { res, took: k }); if (k === 'ok' || k === 'same') okAt = Date.now(); return k; } // 4i：okAt＝この開きの中で倉庫と合った時（lastIn は開いた時に今が入るので使わない）
   function takeRead0(res) {
     if (!res || typeof res !== 'object') return 'fail';
     if (res.error) { if (outboxStep(res).kind === 'login') { loginStop('mj_session'); return 'login'; } return 'fail'; }
@@ -539,11 +544,13 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   }
   async function readNow() {
     lane = true; syncAgain = false; lastReadAt = Date.now(); // 今から読む＝これより前の頼みはこの読みで足りる
+    if (firstWait && !firstTimer && !stopped) firstTimer = setTimeout(() => { firstTimer = null; if (!stopped) firstDone('timeout'); }, 4000); // 4i：読みが返らない時も4秒で開いた時の待ちを終える（作るかは決めない）
     const res = await readSt(since);
     lane = false;
     if (dead) return;
     const ln = loadNote, ld = lgDone;
     const k = takeRead(res);
+    if (firstWait && !(k === 'skip' && syncAgain)) firstDone(k); // 4i：unloaded の1回目の読み直し（:506）は待つ
     if (k === 'ok') entryFollow(); // A20 §1-2：入力中の読み直し＝鎖の最後の人数・ルールに付いて行く
     if (k === 'ok' && page === 'pick' && picking && picking.shownAct !== actKey()) renderPick(); // 8b §1-7：人を選ぶ頁も読み直しに付いて行く（別の端末で消した・戻した人）
     if (k === 'ok' || ln !== loadNote || ld !== lgDone) rerender(); else refreshTag(); // P5：「読み込み中」の帯が立った・消えた時も描き直す // D3 §2：全部読めた印が変わった時も（読めなかった＝途中経過の数を消して帯と［もう一度］）
@@ -602,12 +609,13 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const ts = st.tables.filter((t) => t.session_id === last.session_id);
     return ts.find((t) => !t.voided) || ts[0] || null;
   }
-  function ensureTable() {
+  function ensureTable(create) {
     if (room.closed) return closedTable(); // ★終えた部屋は何も作らない★
     const sid0 = pickSession(st); // 区切りは［対局終了］を押した時だけ（時間・日付で決めない・司さん 11-20）
     const t0 = sid0 && firstTable(sid0);
     if (t0) return t0;
     if (shared && !st.needs_upload) return null; // ★開催は倉庫で決める（v1 止め2）＝shared は開いた時に何も作らない（最初の点で startShared）
+    if (!create && !st.needs_upload && firstWait) return null; // 4i：solo も最初の読みの前は作らない（他の端末の夜を空の開催で隠さない）
     const sid = uuid(), tid = uuid();
     commit([
       { op: 'session_add', session_id: sid, date: today(), rate: room.rules.rate },
@@ -638,21 +646,52 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   /* 最初の点（窓の ± ・［n回目の点を入れる］・卓の席）の前に卓を決める */
   function needTable(then) {
     if (table) { then(); return; }
+    if (!shared && !st.needs_upload && !room.closed && !LG && WRITE_READY) { // 4i §4
+      if (firstWait) { pendingFirst = { t: then, pg: page }; startMsg = LANE_WAIT; rerender(); return; } // 読めたらそのまま進む（押した数は最後の1回）
+      if (known() && (offline() || fresh())) { setTable(ensureTable(true)); if (table) then(); return; } // 電波なし・30秒以内に倉庫と合った＝今まで通り端末で始める
+      const pg = page;
+      startShared(() => { if (page === pg) then(); else rerender(); }); // 電波がある＝読んでから直に始める（押した後に頁を移ったら入力へ飛ばない）
+      return;
+    }
     if (!shared || st.needs_upload) { setTable(ensureTable()); if (table) then(); return; }
     startShared(then);
   }
+  const known = () => { try { return !!localStorage.getItem(SYNCED(uid, rid)); } catch { return false; } }; // 4i：この端末で前に読めた部屋か
+  const fresh = () => okAt > 0 && Date.now() - okAt <= STALE_MS; // 4i：この開きの中で30秒以内に倉庫と合った
+  /* 4i §3：開いた時の最初の読みの終わり（ok＝倉庫の通り・卓が無ければ今まで通り作る｜他＝作らない） */
+  function firstDone(k) {
+    if (!firstWait || dead) return;
+    clearTimeout(firstTimer); firstTimer = null;
+    if (k === 'login' || k === 'gone') { pendingFirst = null; if (startMsg === LANE_WAIT) startMsg = null; refreshTag(); return; } // 何も決めない（入り直した後の読みで決める）
+    firstWait = false;
+    if (k === 'ok' && !table) setTable(ensureTable(true));
+    if (startMsg === LANE_WAIT) startMsg = null;
+    const pf = pendingFirst; pendingFirst = null;
+    rerender();
+    if (!pf || page !== pf.pg) return;
+    if (table) pf.t();
+    else if (k === 'ok') needTable(pf.t);
+    else startShared(() => { if (page === pf.pg) pf.t(); else rerender(); }); // 読みを約束した押しは読まずに作らない（v6 止め2）
+  }
   /* shared：mj_read で続きの開催を探し、無ければ [session_add, table_add] を並びを通さず直に送る（★並びが空の時だけ★） */
   async function startShared(then) {
-    if (dead || stopped || writeBlocked()) return;
+    if (dead || stopped || writeBlocked()) { if (startMsg === LANE_WAIT) { startMsg = null; rerender(); } return; }
     if (heldInfo(outbox)) { startMsg = null; render(); return; } // 止まっている間は始めない（今の held の帯）
     if (outbox.length) { flushMerge(true, true); pendingStart = then; startMsg = '前に入れた点を送っています。送れたら始めます。'; render(); kick(); return; }
     if (offline()) { startMsg = '電波がつながってから始められます。'; render(); return; }
-    if (lane) { pendingStart = then; return; }
-    lane = true; startMsg = null;
-    let fail = null;
+    if (lane) { // 4i §6：読みの最中＝待つ（字を出す）・solo は8秒で諦めて字
+      pendingStart = then; startMsg = LANE_WAIT; rerender();
+      if (!shared) { clearTimeout(psTimer); psTimer = setTimeout(() => { psTimer = null; if (pendingStart === then && !dead) { pendingStart = null; startMsg = '電波がつながってから始められます。'; rerender(); } }, 8000); }
+      return;
+    }
+    lane = true; startMsg = LANE_WAIT; rerender();
+    let fail = null, ended = false;
     try {
-      const k = takeRead(await readSt(null));
-      if (dead || k === 'login' || k === 'gone') return;
+      const TO = {};
+      const r0 = await (shared ? readSt(null) : Promise.race([readSt(null), new Promise((s) => setTimeout(() => s(TO), 8000))])); // 4i：solo の読みは8秒まで（捨てた読みは写しに入れない）
+      if (dead) return;
+      const k = r0 === TO ? 'timeout' : takeRead(r0);
+      if (k === 'login' || k === 'gone') return;
       if (!table && k !== 'ok') fail = '電波がつながってから始められます。';
       // D2 §3：L でない入は日を作らない（帯「L が対局を始めるのを待っています」）・L は期間の外なら作らない
       const lgw = LG && !table && !fail ? (isL() ? (outOfTerm() ? 'term' : null) : 'wait') : null;
@@ -699,7 +738,8 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
           else { startOp = null; fail = LG ? errText(d && typeof d === 'object' ? d : { err: s.err }, 'league') || '始められませんでした（' + s.err + '）。' : '始められませんでした（' + s.err + '）。'; }
         }
       }
-    } finally { lane = false; }
+      ended = true;
+    } finally { lane = false; if (startMsg === LANE_WAIT) { startMsg = null; if (!ended && !dead) refreshTag(); } } // 4i §6：どの戻り道でも「読み込み中」を残さない
     if (dead) return;
     startMsg = fail;
     if (table && !fail) { then(); kick(); return; }
@@ -710,6 +750,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const lg = lgInfo && lgInfo.league, t = today();
     return !!(lg && ((typeof lg.date_from === 'string' && lg.date_from && t < lg.date_from) || (typeof lg.date_to === 'string' && lg.date_to && t > lg.date_to)));
   }
+  firstWait = !shared && WRITE_READY && !LG && !st.needs_upload && !room.closed; // 4i §2：solo は最初の読みまで作らない
   setTable(ensureTable());
 
   const nameOf = (mid) => (st.members.find((m) => m.member_id === mid) || {}).name || '?';
@@ -800,7 +841,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       const c = nameCheck(ndDraft || '');
       if (!c.ok) { ndErr = c.msg; rerender(); return; }
       const key = nameKey(c.name);
-      if (st.members.some((m) => m.active && m.name_key === key)) { ndErr = '同じ名前の人がもういます。別の名前にしてください。'; rerender(); return; }
+      if (sameKey(st, key, null)) { ndErr = '同じ名前の人がもういます。別の名前にしてください。'; rerender(); return; } // 3x：消した人の名前も
       const g = outbox[0], mA = g.namedup.member_id;
       const { namedup, sent_at, held, ...rest } = g;
       outbox = [{ ...rest, op_id: uuid(), ops: g.ops.map((o) => (o.op === 'member_add' && o.member_id === mA ? { ...o, name: c.name } : o)) }, ...outbox.slice(1)];
@@ -828,7 +869,8 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (page === 'hist') return renderHist();
     if (page === 'tochu') return renderTochu();
     // ［点数］＝点数計算（記録しない道具・tensu.html）へ。卓のルールを ?r= に、戻り先を ?from= に渡す（tensu.js の頭の取り決め）
-    const ten = '/tensu.html?r=' + encodeURIComponent(JSON.stringify(LG ? R : room.rules)) + '&from=' + encodeURIComponent(location.pathname + location.search);
+    const ten = '/tensu.html?r=' + encodeURIComponent(JSON.stringify(R)) // 総当たり2 3v：リーグでない部屋もルールを変えた後は鎖の最後の卓のルール（room.rules は作った時のまま）
+       + '&from=' + encodeURIComponent(location.pathname + location.search);
     // D2（絵 v157 ②）：リーグの対局は ‹ リーグの名前・題は「日付 卓n」
     const lgName = LG && lgInfo && lgInfo.league && typeof lgInfo.league.name === 'string' && lgInfo.league.name ? lgInfo.league.name : ROOM_DEFAULT; // 名が無い・まだ読めていない時＝do the math（11-27 司さん）
     const tHead = table ? st.tables.find((x) => x.table_id === tableChain(st, table.table_id)[0]) || table : null;
@@ -845,7 +887,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     let h = (LG && table ? '<div class="r-tochu-top"><button type="button" class="btn-s" id="rTochu">途中経過</button></div>' : '') + takuHtml() + '<div class="r-top"><span>' + esc(md(v.date)) + '・' + rateText(v.rate) + '</span>' + liveTag() + '</div>' + bandsHtml() + noteHtml; // v7.1 §3（12-02）：名前の帯（F7 v4 M3）は外した＝戦績は名前ごと・本人を決めない
     if (isAlt(table)) h += '<div class="r-white" id="rAltObi">' + esc(playersLabel(chainLast(table).rules)) + 'の卓（リーグのもう一方のルール）</div>';
     h += mochiHtml(v); // mochi §4・§6-1：▾ は表の有る無しに関わらず点の表の上（右）
-    h += v.rows.length || mochiAny(v) ? kaiSel() + renderTable(kaiView(v)) : renderHead(preSeats()); // NEXT2 §1：リーグの日は選んだ回戦の半荘と人だけ（窓と精算は卓の全部のまま）
+    h += v.rows.length || mochiAny(v) || chipAny(v) ? kaiSel() + renderTable(kaiView(v)) : renderHead(preSeats()); // NEXT2 §1：リーグの日は選んだ回戦の半荘と人だけ（窓と精算は卓の全部のまま）
     // 終えた部屋は［n回目の点を入れる］を出さない・終える送りの最中（closing）は押せない形
     if (!room.closed && !(LG && !table && !isL())) h += '<button class="btn btn-main r-add" id="rAdd"' + (closingOn() ? ' disabled' : '') + (kaiAdd(v) || '>' + addNo(v) + '回目の点を入れる</button>'); // L でない入は日が開くまで出さない
     h += staleHtml(); // 窓の上（2d §3 読めない時）
@@ -863,6 +905,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       } else if (v.windows.length) h += '<button class="btn btn-main" id="rEnd"' + (closingOn() || goHome ? ' disabled' : '') + '>対局終了</button>';
     }
     el.innerHTML = h;
+    fitNums(el, '.r-w-big, .r-hyou td b'); // 4g
     const wrap = el.querySelector('.r-hyou-wrap');
     if (wrap) wrap.scrollTop = wrap.scrollHeight;
     takuScroll(tkLeft);
@@ -1081,6 +1124,9 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
    * レートの欄の既定（§9-1＝§6-3）＝0 でない得点が在れば卓の mochi_rate（null は空）・無ければ今の卓のレート（null は空）。空＝レートなし
    * ［入れる］＝押した時の欄の値で、変わった人だけ extra_set（mochi）＋レートが持っている値と違う時だけ mochi_rate を1つの組で（§9-4・§7-3） ── */
   const mochiAny = (v) => (v.windows || []).some((w) => Number.isSafeInteger(w.mochiPt10) && w.mochiPt10 !== 0);
+  const chipAny = (v) => (v.windows || []).some((w) => Number.isSafeInteger(w.mochiChip) && w.mochiChip !== 0); // 4k §1-7
+  // 4k §1-4：窓の mochiPt10 はチップ×1枚の pt を足し込んだ数（合計0・値が在る時だけ）＝表の「対局前の得点」の行は紙の pt だけに戻す
+  const chipIn10 = (v, w) => (v.mochiChipSum === 0 && Number.isSafeInteger(v.mochiChipPt10) && Number.isSafeInteger(w.mochiChip) ? w.mochiChip * v.mochiChipPt10 : 0);
   const mochiBy = (v) => Object.fromEntries((v.windows || []).filter((w) => Number.isSafeInteger(w.mochiPt10)).map((w) => [w.member_id, w.mochiPt10]));
   function mochiTable() {
     if (!table) return null;
@@ -1094,10 +1140,12 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   const mochiCan = (lt) => !writeBlocked() && mochiKeys(lt); // §7-3：終えた部屋・終える送りの最中は開くだけ
   function mochiPeople(lt) {
     const rows = st.extras.filter((e) => e.table_id === lt.table_id && e.kind === 'mochi');
+    const cRows = st.extras.filter((e) => e.table_id === lt.table_id && e.kind === 'mochi_chip'); // 4k §1-1：対局前のチップ・祝儀の枚
     const rowOf = (m) => rows.find((x) => x.member_id === m) || null;
-    return st.members.map((m) => ({ m, row: rowOf(m.member_id) }))
-      .filter(({ m, row }) => m.active !== false || (row && row.value !== 0))
-      .map(({ m, row }) => ({ member_id: m.member_id, name: m.name, active: m.active !== false, value: row ? row.value : 0, row }));
+    const cRowOf = (m) => cRows.find((x) => x.member_id === m) || null;
+    return st.members.map((m) => ({ m, row: rowOf(m.member_id), cRow: cRowOf(m.member_id) }))
+      .filter(({ m, row, cRow }) => m.active !== false || (row && row.value !== 0) || (cRow && cRow.value !== 0))
+      .map(({ m, row, cRow }) => ({ member_id: m.member_id, name: m.name, active: m.active !== false, value: row ? row.value : 0, row, chip: cRow ? cRow.value : 0, cRow }));
   }
   // pt の字（鍵盤の字＝− と 3桁の , を含む）→ pt10・空は 0・読めない／±20億の外は NaN
   const mochiPt10In = (t) => {
@@ -1108,6 +1156,22 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const n = Number(mm[2]) * 10 + Number(mm[3] || 0);
     if (!Number.isSafeInteger(n) || n > 2000000000) return NaN;
     return mm[1] ? -n : n;
+  };
+  // 4k §1-2：チップ・祝儀の鍵（mochi_chip_pt10・mochi_chip_version）の無い卓（古い写し）にはチップの欄を出さない
+  const chipKeys = (lt) => Object.prototype.hasOwnProperty.call(lt, 'mochi_chip_pt10') && Object.prototype.hasOwnProperty.call(lt, 'mochi_chip_version');
+  // 枚の字 → 整数（空は 0・小数と ±20億の外は NaN）
+  const chipIn = (t) => {
+    const x = String(t ?? '').replace(/[,，\s]/g, '').replace(/[−－ー]/g, '-');
+    if (x === '' || x === '-') return 0;
+    if (!/^-?\d+$/.test(x)) return NaN;
+    const n = Number(x);
+    return Number.isSafeInteger(n) && Math.abs(n) <= 2000000000 ? n : NaN;
+  };
+  // 1枚の pt の字 → pt10（1〜9999）／null（空）／NaN
+  const chipValIn = (t) => {
+    if (String(t ?? '').replace(/[,，\s]/g, '') === '') return null;
+    const n = mochiPt10In(t);
+    return Number.isSafeInteger(n) && n >= 1 && n <= 9999 ? n : NaN;
   };
   const mochiPtText = (pt10) => (pt10 === 0 ? '0' : (pt10 < 0 ? '−' : '') + (Math.abs(pt10) / 10).toFixed(1));
   // レートの字 → 数／null（空）／NaN（10以上の10の倍数でない）
@@ -1122,13 +1186,21 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const ps = mochiPeople(lt);
     const any = ps.some((p) => p.value !== 0);
     const r0 = any ? lt.mochi_rate : tableView(st, lt.table_id).rate; // §9-1
-    mochiForm = { tid: lt.table_id, vals: Object.fromEntries(ps.map((p) => [p.member_id, mochiPtText(p.value)])), rate: r0 === null || r0 === undefined ? '' : String(r0), adding: null };
+    // 4k §1-6：1枚の pt の既定＝卓の mochi_chip_pt10 → ルールのチップ → 祝儀 → 空
+    const R0 = lt.rules || {}, cv0 = [lt.mochi_chip_pt10, R0.chip_pt10, R0.shugi_pt10].find((x) => Number.isSafeInteger(x) && x >= 1);
+    mochiForm = { tid: lt.table_id, vals: Object.fromEntries(ps.map((p) => [p.member_id, mochiPtText(p.value)])), chips: Object.fromEntries(ps.map((p) => [p.member_id, String(p.chip)])), cv: cv0 === undefined ? '' : mochiPtText(cv0), rate: r0 === null || r0 === undefined ? '' : String(r0), adding: null };
   }
   function mochiSumText() {
     if (!mochiForm) return '';
     let sum = 0;
     for (const t of Object.values(mochiForm.vals)) { const x = mochiPt10In(t); if (Number.isNaN(x)) return '<p class="r-check bad" id="mSum">読めない数があります（pt は小数1桁まで）</p>'; sum += x; }
-    return sum === 0 ? '<p class="r-check ok" id="mSum">✓ 合計 0</p>' : '<p class="r-check bad" id="mSum">合計が ' + fmtPt(sum) + ' pt 合いません</p>';
+    let cs = 0, cAny = false;
+    for (const t of Object.values(mochiForm.chips || {})) { const x = chipIn(t); if (Number.isNaN(x)) return '<p class="r-check bad" id="mSum">読めない枚数があります（整数だけ）</p>'; cs += x; if (x !== 0) cAny = true; }
+    const bad = [];
+    if (sum !== 0) bad.push('得点の合計が ' + fmtPt(sum) + ' pt 合いません');
+    if (cs !== 0) bad.push('チップの合計が ' + fmtCnt(cs) + ' 枚 合いません'); // 4k §1-6：2つの合計を出す
+    if (bad.length) return '<p class="r-check bad" id="mSum">' + esc(bad.join('・')) + '</p>';
+    return '<p class="r-check ok" id="mSum">✓ 合計 0' + (cAny ? '・チップの合計 0' : '') + '</p>';
   }
   function mochiHtml(v) {
     const lt = mochiTable();
@@ -1138,17 +1210,22 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (!mochiForm || mochiForm.tid !== lt.table_id) mochiInit(lt);
     const can = mochiCan(lt);
     const ps = mochiPeople(lt);
-    for (const p of ps) if (!Object.prototype.hasOwnProperty.call(mochiForm.vals, p.member_id)) mochiForm.vals[p.member_id] = mochiPtText(p.value); // 後から足した人（［＋名前］・他の端末）
+    for (const p of ps) if (!Object.prototype.hasOwnProperty.call(mochiForm.vals, p.member_id)) mochiForm.vals[p.member_id] = mochiPtText(p.value);
+    for (const p of ps) if (!Object.prototype.hasOwnProperty.call(mochiForm.chips, p.member_id)) mochiForm.chips[p.member_id] = String(p.chip);
+    const ck = chipKeys(lt); // 後から足した人（［＋名前］・他の端末）
     const ro = can ? '' : ' disabled';
     let h = '<div class="r-white r-mochi-p" id="rMochi"><div class="r-mochi-head"><b>対局前の得点</b><button type="button" class="r-mochi-tg" id="rMochiTg" aria-expanded="true">閉じる ▴</button></div>';
-    for (const p of ps) h += '<div class="r-mochi-li"><span class="b">' + esc(p.name) + (p.active ? '' : '<small>（名簿から消した人）</small>') + '</span><input class="box" data-mo="' + esc(p.member_id) + '" value="' + esc(mochiForm.vals[p.member_id]) + '" autocomplete="off" aria-label="' + esc(p.name) + 'の対局前の得点（pt）"' + ro + '></div>';
+    for (const p of ps) h += '<div class="r-mochi-li"><span class="b">' + esc(p.name) + (p.active ? '' : '<small>（名簿から消した人）</small>') + '</span><input class="box" data-mo="' + esc(p.member_id) + '" value="' + esc(mochiForm.vals[p.member_id]) + '" autocomplete="off" aria-label="' + esc(p.name) + 'の対局前の得点（pt）"' + ro + '>' + (ck ? '<input class="box r-mochi-c" data-mc="' + esc(p.member_id) + '" value="' + esc(mochiForm.chips[p.member_id]) + '" autocomplete="off" aria-label="' + esc(p.name) + 'の対局前のチップ（枚）"' + ro + '>' : '') + '</div>';
+    if (ck && ps.length) h = h.replace('<div class="r-mochi-li">', '<div class="r-mochi-li r-mochi-cols"><span class="b"></span><small>得点（pt）</small><small>チップ（枚）</small></div><div class="r-mochi-li">'); // 欄の見出し（一番上の人の前）
     if (can) {
       if (mochiForm.adding === null) h += '<button type="button" class="btn-s r-mochi-add" id="rMochiAdd">＋名前</button>';
       else h += '<div class="r-mochi-li"><input class="h-in" id="rMochiNm" value="' + esc(mochiForm.adding) + '" maxlength="20" autocomplete="off" aria-label="足す人の名前"><button type="button" class="btn-s" id="rMochiNmGo">足す</button></div>';
     }
     h += '<div class="r-mochi-li r-mochi-rate"><span class="b">レート（1pt＝）</span><input class="box" id="mRate" value="' + esc(mochiForm.rate) + '" autocomplete="off" aria-label="対局前の得点のレート（空＝レートなし）"' + ro + '></div>';
-    h += '<p class="r-hint">レートの欄が空＝レートなし（pt だけ）</p>';
-    h += mochiSumText();
+    if (ck) h += '<div class="r-mochi-li r-mochi-cv"><span class="b">チップ1枚 pt</span><input class="box" id="mChipV" value="' + esc(mochiForm.cv) + '" autocomplete="off" aria-label="対局前のチップ・祝儀の1枚の pt"' + ro + '></div>';
+    h += mochiSumText(); // 総当たり2 4b：OK の絵 e7 に無い説明の行を消した
+    const mb0 = can && mochiForm.back ? st.members.find((m) => m.member_id === mochiForm.back && !m.active) : null; // 3x R2b
+    if (mb0) h += '<div class="r-red" id="rMochiBack"><b>' + esc(mb0.name) + 'さんは前に名簿から外した人です。同じ人ですか？</b></div><button type="button" class="btn btn-main" id="mBack"' + (mochiBackH.busy ? ' disabled' : '') + '>同じ人（' + esc(mb0.name) + 'を戻す）</button><button type="button" class="btn btn-line" id="mOther">別の人（名前を変えて足す 例：' + esc(mb0.name) + '2）</button>' + (mochiBackH.msg ? '<p class="err" id="mBackErr">' + esc(mochiBackH.msg) + '</p>' : '');
     if (mochiMsg) h += '<p class="err" id="rMochiErr">' + esc(mochiMsg) + '</p>';
     if (can) h += '<button type="button" class="btn btn-main" id="rMochiGo">入れる</button>';
     else if (!writeBlocked()) h += '<p class="r-hint" id="rMochiOld">読み込み直してから入れられます。</p>';
@@ -1158,7 +1235,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const lt = mochiTable();
     if (!lt || !mochiForm || mochiForm.tid !== lt.table_id || !mochiCan(lt)) return;
     // §7-3：押した時の欄の値を握る（途中の読み直しで欄が変わっても使わない）
-    const vals = { ...mochiForm.vals }, rateT = mochiForm.rate;
+    const vals = { ...mochiForm.vals }, chips = { ...mochiForm.chips }, cvT = mochiForm.cv, rateT = mochiForm.rate;
     const rate = mochiRateIn(rateT);
     if (Number.isNaN(rate)) { mochiMsg = 'レートは10以上の10の倍数です（空＝レートなし）。'; render(); return; }
     const ops = [];
@@ -1167,6 +1244,20 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       const x = mochiPt10In(vals[p.member_id]);
       if (Number.isNaN(x)) { mochiMsg = p.name + 'の得点が読めません（小数1桁まで・±2億pt まで）。'; render(); return; }
       if (x !== p.value) ops.push({ op: 'extra_set', table_id: lt.table_id, member_id: p.member_id, kind: 'mochi', value: x, base_version: p.row ? p.row.version : 0 });
+    }
+    if (chipKeys(lt)) { // 4k §1-6：チップ・祝儀の枚（変わった人だけ）＋1枚の pt（持っている値と違う時だけ）
+      const cv = chipValIn(cvT);
+      if (Number.isNaN(cv)) { mochiMsg = 'チップ1枚の pt は 0.1〜999.9 です。'; render(); return; }
+      let cAny = false;
+      for (const p of mochiPeople(lt)) {
+        if (!Object.prototype.hasOwnProperty.call(chips, p.member_id)) continue;
+        const x = chipIn(chips[p.member_id]);
+        if (Number.isNaN(x)) { mochiMsg = p.name + 'のチップが読めません（整数だけ・±20億枚まで）。'; render(); return; }
+        if (x !== 0) cAny = true;
+        if (x !== p.chip) ops.push({ op: 'extra_set', table_id: lt.table_id, member_id: p.member_id, kind: 'mochi_chip', value: x, base_version: p.cRow ? p.cRow.version : 0 });
+      }
+      if (cAny && cv === null) { mochiMsg = 'チップ1枚の pt を入れてください。'; render(); return; } // §2(C)：何も送らない
+      if (cv !== lt.mochi_chip_pt10 && (cAny || lt.mochi_chip_pt10 !== null)) ops.push({ op: 'mochi_chip', table_id: lt.table_id, pt10: cv, base_version: lt.mochi_chip_version });
     }
     if (rate !== lt.mochi_rate) ops.push({ op: 'mochi_rate', table_id: lt.table_id, rate, base_version: lt.mochi_version }); // §6-3：持っている値と違う時だけ
     if (!ops.length) { mochiOpen = false; mochiForm = null; mochiMsg = null; render(); return; }
@@ -1183,18 +1274,27 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const q = (x) => el.querySelector(x);
     if (q('#rMochiTg')) q('#rMochiTg').onclick = () => { mochiOpen = !mochiOpen; mochiMsg = null; if (!mochiOpen) mochiForm = null; render(); };
     if (!q('#rMochi')) return;
-    const store = (inp) => { if (!mochiForm) return; if (inp.id === 'mRate') mochiForm.rate = inp.value; else if (inp.dataset.mo) mochiForm.vals[inp.dataset.mo] = inp.value; const s0 = q('#mSum'); if (s0) s0.outerHTML = mochiSumText(); };
-    const boxes = () => [...el.querySelectorAll('#rMochi [data-mo]:not([disabled])'), ...(q('#mRate') && !q('#mRate').disabled ? [q('#mRate')] : [])];
+    const store = (inp) => { if (!mochiForm) return; if (inp.id === 'mRate') mochiForm.rate = inp.value; else if (inp.id === 'mChipV') mochiForm.cv = inp.value; else if (inp.dataset.mc) mochiForm.chips[inp.dataset.mc] = inp.value; else if (inp.dataset.mo) mochiForm.vals[inp.dataset.mo] = inp.value; const s0 = q('#mSum'); if (s0) s0.outerHTML = mochiSumText(); };
+    const boxes = () => [...el.querySelectorAll('#rMochi [data-mo]:not([disabled]), #rMochi [data-mc]:not([disabled])'), ...(q('#mChipV') && !q('#mChipV').disabled ? [q('#mChipV')] : []), ...(q('#mRate') && !q('#mRate').disabled ? [q('#mRate')] : [])];
     if (boxes().length) {
       if (!q('#rMochiSp')) el.insertAdjacentHTML('beforeend', '<div class="kp-sp" id="rMochiSp" hidden></div>'); // KPSP：下の空きは頁の一番下
-      wireKeypad(q('#rMochi'), { boxes, spec: (inp) => (inp.id === 'mRate' ? { neg: false, dec: false, max: 10 } : { neg: true, dec: true, max: 9 }), onChange: store, sp: q('#rMochiSp') });
+      wireKeypad(q('#rMochi'), { boxes, spec: (inp) => (inp.id === 'mRate' ? { neg: false, dec: false, max: 10 } : inp.id === 'mChipV' ? { neg: false, dec: true, max: 4 } : inp.dataset.mc ? { neg: true, dec: false, max: 10 } : { neg: true, dec: true, max: 9 }), onChange: store, sp: q('#rMochiSp') });
     }
     if (q('#rMochiAdd')) q('#rMochiAdd').onclick = () => { if (!mochiForm) return; mochiForm.adding = ''; render(); const i = q('#rMochiNm'); if (i) i.focus(); };
-    if (q('#rMochiNm')) q('#rMochiNm').oninput = (ev) => { if (mochiForm) mochiForm.adding = ev.target.value; };
+    if (q('#rMochiNm')) q('#rMochiNm').oninput = (ev) => { if (mochiForm) { mochiForm.adding = ev.target.value; if (mochiForm.back) { mochiForm.back = null; mochiBackH.msg = null; const b = q('#rMochiBack'); if (b) b.outerHTML = ''; for (const x of ['#mBack', '#mOther', '#mBackErr']) { const y = q(x); if (y) y.remove(); } } } };
+    if (q('#mOther')) q('#mOther').onclick = () => { const g = st.members.find((m) => m.member_id === mochiForm.back); mochiForm.back = null; mochiBackH.msg = null; if (g) mochiForm.adding = g.name + '2'; render(); const i = q('#rMochiNm'); if (i) i.focus(); };
+    if (q('#mBack')) q('#mBack').onclick = async () => { // 3x R3(b)：直に戻す・ok の後だけ名簿に出す
+      const f0 = mochiForm; if (!f0 || !f0.back) return;
+      const ok = await sendDirect(mochiBackH, restoreOps(f0.back), () => { if (mochiForm === f0) render(); });
+      if (ok && mochiForm === f0) { f0.back = null; f0.adding = null; mochiMsg = null; }
+      if (mochiForm === f0) render();
+    };
     if (q('#rMochiNmGo')) q('#rMochiNmGo').onclick = () => {
       if (!mochiForm || writeBlocked()) return;
       const c = nameCheck(q('#rMochiNm').value);
       if (!c.ok) { mochiMsg = c.msg; render(); return; }
+      const gone = st.members.some((m) => m.active && m.name_key === nameKey(c.name)) ? null : sameKey(st, nameKey(c.name), null);
+      if (gone) { mochiForm.back = gone.member_id; mochiBackH.msg = null; mochiMsg = null; render(); return; } // 3x R2b：消した人と同じ名前＝同じ人か訊く
       const r = addMember(c.name); // 今の member_add（打った得点の欄は mochiForm に残る）
       if (r.dup) { mochiMsg = '同じ名前の人が名簿にいます。'; render(); return; }
       if (r.err) { mochiMsg = r.err; render(); return; }
@@ -1202,12 +1302,23 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     };
     if (q('#rMochiGo')) q('#rMochiGo').onclick = mochiGo;
   }
+  // 4c（sweep2）：半荘が0（取り消しだけ）の卓は v.people が対局前の得点などの行の順になる＝表の列を窓（seatWin）と同じ卓の席の順に（席に居ない人は今の順で後ろ）。画面だけ・お金の数は v のまま
+  function tablePpl(v) {
+    if (v.rows.some((r) => !r.voided)) return v.people;
+    const inP = new Map(v.people.map((p) => [p.member_id, p]));
+    const out = v.seatPeople.filter((p) => inP.has(p.member_id)).map((p) => inP.get(p.member_id));
+    for (const p of v.people) if (!out.includes(p)) out.push(p);
+    return out;
+  }
   function renderTable(v) {
-    const mo = mochiAny(v) ? mochiBy(v) : null; // mochi §4①：0 でない対局前の得点が在る時だけ一番上の行
+    const mo = mochiAny(v) || chipAny(v) ? mochiBy(v) : null; // mochi §4①：0 でない対局前の得点が在る時だけ一番上の行（4k：チップだけでも）
     if (!v.rows.length && !mo) return '';
-    const ppl = v.people;
+    const moP = mo ? Object.fromEntries((v.windows || []).map((w) => [w.member_id, (mo[w.member_id] || 0) - chipIn10(v, w)])) : null; // 紙の pt だけ
+    const moC = chipAny(v) ? Object.fromEntries((v.windows || []).map((w) => [w.member_id, w.mochiChip || 0])) : null;
+    const ppl = tablePpl(v);
     let h = '<div class="r-hyou-wrap"><table class="r-hyou"><thead><tr><th></th>' + ppl.map((p) => '<th>' + esc(p.name) + '</th>').join('') + '</tr></thead><tbody>';
-    if (mo) h += '<tr class="r-mochi" id="rMochiRow"><th><small>対局前の得点</small></th>' + ppl.map((p) => { const x = mo[p.member_id] || 0; return '<td><b class="' + sign(x) + '">' + fmtPt(x) + '</b><small>それまで</small></td>'; }).join('') + '</tr>';
+    if (mo && Object.values(moP).some((x) => x !== 0)) h += '<tr class="r-mochi" id="rMochiRow"><th><small>対局前の得点</small></th>' + ppl.map((p) => { const x = moP[p.member_id] || 0; return '<td><b class="' + sign(x) + '">' + fmtPt(x) + '</b><small>それまで</small></td>'; }).join('') + '</tr>';
+    if (moC) h += '<tr class="r-mochi" id="rMochiChipRow"><th><small>対局前のチップ</small></th>' + ppl.map((p) => { const x = moC[p.member_id] || 0; return '<td><b class="' + sign(x) + '">' + fmtCnt(x) + '</b><small>枚</small></td>'; }).join('') + '</tr>'; // 4k §1-7
     for (const r of v.rows) {
       h += '<tr class="' + (r.voided ? 'r-void' : '') + '"><th><button class="r-no" data-h="' + esc(r.hanchan_id) + '"' + (room.closed ? ' disabled aria-label="' + r.no + '回目"' : ' aria-label="' + r.no + '回目を直す"') + '>' + r.no + '回</button></th>'; // 終えた部屋は直す頁へ入らない
       for (const p of ppl) {
@@ -1288,9 +1399,12 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       for (const c of p.cust || []) if (c.ng) bad.push(pf + c.name + 'の合計が ' + fmtCnt(c.sum) + ' 合いません');
     }
     if (Number.isSafeInteger(v.mochiSum) && v.mochiSum !== 0) bad.push('対局前の得点の合計が ' + fmtPt(v.mochiSum) + ' pt 合いません'); // mochi §1-8
+    if (Number.isSafeInteger(v.mochiChipSum) && v.mochiChipSum !== 0) bad.push('対局前のチップ・祝儀の合計が ' + fmtCnt(v.mochiChipSum) + ' 枚 合いません'); // 4k §1-5
+    else if (chipAny(v) && v.mochiChipPt10 === null) bad.push('対局前のチップ・祝儀の1枚の pt が入っていません');
     if (bad.length) return '<p class="r-check bad">' + esc(bad.join('・')) + '</p>';
     const okParts = [];
     if (mochiAny(v)) okParts.push('対局前の得点の合計 0');
+    if (chipAny(v)) okParts.push('対局前のチップの合計 0');
     for (const { kind, label } of KINDS) if (v.used[kind]) okParts.push(label + 'の合計 0');
     okParts.push('合計 0');
     return '<p class="r-check ok">✓ ' + okParts.join('・') + '</p>';
@@ -1486,7 +1600,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   const HIST_LIMIT = 50; // 1回の読みの組の数（倉庫の上限＝50）・頁は［もっと見る］で全部まで（上限なし・11-23）
   const pad2 = (n) => String(n).padStart(2, '0');
   const histAt = (at) => { const d = new Date(at); return isNaN(d) ? '' : pad2(d.getMonth() + 1) + '/' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
-  const histNum = (v) => (Number.isSafeInteger(v) ? v.toLocaleString('ja-JP') : '—');
+  const histNum = (v) => (Number.isSafeInteger(v) ? boxNum(v) : '—'); // 4m：マイナスは全角
   function histNo(H) {
     const h = st.hanchans.find((x) => x.hanchan_id === H);
     if (!h) return null;
@@ -1536,9 +1650,11 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       else if (r.tbl === 'cells') out.push(histHan(k.hanchan_id) + ' ' + histSeat(k.hanchan_id, k.seat) + ' ' + histNum(r.before_value) + '→' + histNum(r.after_value));
       else if (r.tbl === 'extras') {
         const b = Number.isSafeInteger(r.before_value) ? r.before_value : 0, d = Number.isSafeInteger(r.after_value) ? r.after_value - b : null;
-        if (k.kind === 'mochi') out.push('対局前の得点 ' + nameOf(k.member_id) + ' ' + (d === null ? '—' : fmtPt(d) + 'pt')); // mochi §8-2：pt で出す
-        else out.push((KN[k.kind] || k.kind || '') + ' ' + nameOf(k.member_id) + ' ' + (d === null ? '—' : (d > 0 ? '+' : '') + d.toLocaleString('ja-JP')));
+        if (k.kind === 'mochi_chip') out.push('対局前のチップ ' + nameOf(k.member_id) + ' ' + (d === null ? '—' : fmt(d) + '枚')); // 4k
+        else if (k.kind === 'mochi') out.push('対局前の得点 ' + nameOf(k.member_id) + ' ' + (d === null ? '—' : fmtPt(d) + 'pt')); // mochi §8-2：pt で出す
+        else out.push((KN[k.kind] || k.kind || '') + ' ' + nameOf(k.member_id) + ' ' + (d === null ? '—' : fmt(d)));
       } else if (r.tbl === 'tables' && r.col === 'mochi_rate') { const rt = (x) => (x === null || x === undefined ? 'レートなし' : Number.isSafeInteger(x) ? x.toLocaleString('ja-JP') : '?'); out.push('対局前のレート ' + rt(r.before_value) + '→' + rt(r.after_value)); // mochi §8-2
+      } else if (r.tbl === 'tables' && r.col === 'mochi_chip_pt10') { const cv = (x) => (x === null || x === undefined ? 'なし' : Number.isSafeInteger(x) ? fmtPt(x) + 'pt' : '?'); out.push('対局前のチップ1枚 ' + cv(r.before_value) + '→' + cv(r.after_value)); // 4k
       } else if (r.tbl === 'members' && r.col === 'name') out.push('名前 ' + (r.before_value ?? '—') + '→' + (r.after_value ?? '—'));
       else out.push(r.op || '');
     }
@@ -1816,7 +1932,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (dead || !mb || mb.seq !== seq) return;
     if (r.error || !d || d.ok !== true || !d.st) { mb.mm = { err: true }; meDraw(); return; }
     const live = (Array.isArray(d.leagues) ? d.leagues : []).filter((l) => !l.voided);
-    const got = await Promise.all(live.map((l) => readLeague(rid, l.league_id, null)));
+    const got = await poolMap(live, (l) => readLeague(rid, l.league_id, null), { isSeatBusy: (x) => !!x && !!x.data && seatBusy(x.data) }); // 4l
     if (dead || !mb || mb.seq !== seq) return;
     if (got.some((x) => !x || x.error || !x.data || x.data.ok !== true || !x.data.st)) { mb.mm = { err: true }; meDraw(); return; }
     mb.mm = { room: d.st, sts: got.map((x) => x.data.st) };
@@ -1897,6 +2013,8 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const key = nameKey(nm || '');
     if (!nm || [...nm].length > 20 || !key) { meMsg = '名前は1〜20字です。'; meDraw(); return; }
     if (st.members.some((m) => m.active && m.name_key === key)) { meMsg = '同じ名前が名簿にいます。上の一覧から選んでください。'; meDraw(); return; }
+    const gone = sameKey(st, key, null); // 3x R2c：消した人と同じ名前＝同じ人＝戻して自分につなぐ（足さない・1つの組で直送）
+    if (gone) { const me0 = myMember(); sendMe((me0 ? [{ op: 'member_unlink', member_id: me0.member_id }] : []).concat([...restoreOps(gone.member_id), { op: 'member_link', member_id: gone.member_id }]), { mid: gone.member_id, name: gone.name, add: true }); return; }
     const id = meOp && meOp.addKey === key ? meOp.addId : uuid(); // 返りが切れた後の押し直しは同じ id（同じ組＝同じ op_id）
     const me = myMember();
     sendMe((me ? [{ op: 'member_unlink', member_id: me.member_id }] : []).concat([{ op: 'member_add', member_id: id, name: nm }, { op: 'member_link', member_id: id }]), { mid: id, name: nm, addKey: key, add: true });
@@ -1952,6 +2070,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (p.seats.some((m) => !actOf(m))) { p.offB = [...new Set((p.offB || []).concat(p.seats.filter((m) => !actOf(m)).map(nameOf)))]; p.seats = p.seats.filter(actOf); } // 8b §1-7：開いている間に消した人は抜く（帯に名前）
     p.shownAct = actKey();
     const n = p.n; // D2 止め2：開いた時の卓の人数（読み直しで今の卓が替わっても）
+    if (p.seats.length > n) p.seats = p.seats.slice(0, n); // 4d（総当たり2 N4）：人数を減らした卓（4人→3人・4人3打ち→3人）で前の席を写しても n 人を超えて押した形で開かない＝席の順で先の n 人（外した人の点は carry のまま「外した人」に出る）
     const act = st.members.filter((m) => m.active);
     const hist = histNames();
     let h = (p.offB && p.offB.length ? '<div class="r-red" id="pOffB"><b>' + esc(p.offB.join('・')) + 'さんを消したので、打つ人を選び直してください（打った点は残っています）</b></div>' : '') + (p.reN ? '<i id="pReN" hidden data-k="' + (p.reK ? (p.reK === 'kae' ? 'kae' : 'new') : 'n') + '" data-lab="' + esc(p.reK ? p.lab : n + '人打ち') + '"></i>' : '') /* 12-02 司さん「全部いらん」＝帯の字は出さない・選び直しの印だけ */ + '<div id="pBase">';
@@ -1990,7 +2109,15 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (!typed) { box.innerHTML = ''; return; }
     const act = st.members.filter((m) => m.active);
     const same = act.find((m) => m.name_key === key);
-    if (same) {
+    const gone = same ? null : sameKey(st, key, null); // 3x（12-02 司さん「名前は入っとるやつで判断しろ」）：名簿から消した人と同じ名前＝同じ人か訊く（新しい人で足すと同じ名前が2人になる）
+    if (backH.key !== key) { backH.key = key; backH.msg = null; }
+    if (gone) {
+      const s = memberStats(gone.member_id);
+      box.innerHTML = '<div class="r-red"><b>' + esc(gone.name) + 'さんは前に名簿から外した人です。同じ人ですか？</b><span>半荘 ' + s.count + '回' + (s.last ? '・最後は ' + md(s.last) : '') + '</span></div>' +
+        '<button class="btn btn-main" id="pBack" data-m="' + esc(gone.member_id) + '"' + (backH.busy ? ' disabled' : '') + '>同じ人（' + esc(gone.name) + 'を戻して入れる）</button>' +
+        '<button class="btn btn-line" id="pOther" data-n="' + esc(gone.name) + '">別の人（名前を変えて足す 例：' + esc(gone.name) + '2）</button>' +
+        (backH.msg ? '<p class="err" id="pBackErr">' + esc(backH.msg) + '</p>' : '');
+    } else if (same) {
       const s = memberStats(same.member_id);
       box.innerHTML = '<div class="r-red"><b>' + esc(same.name) + 'さんはもう名簿にいます。同じ人ですか？</b><span>半荘 ' + s.count + '回' + (s.last ? '・最後は ' + md(s.last) : '') + '</span></div>' +
         '<button class="btn btn-main" id="pSame" data-m="' + esc(same.member_id) + '">同じ人（名簿の' + esc(same.name) + 'を入れる）</button>' +
@@ -2010,6 +2137,44 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     wireCand();
   }
   function rememberName(nm) { namesAdd(uid, nm); }
+  /* 3x R3（3x_sadame v2）：消した人を戻す＝並び（outbox）に積まず mj_write へ直に（名簿の［戻す］mbSend と同じ門）・倉庫が ok で写しにも当たった時だけ true＝その後で席に入れる */
+  async function sendDirect(H, ops, redraw) {
+    if (H.busy || dead) return false;
+    const say = (m) => { H.msg = m; redraw(); return false; };
+    if (stopped) return say('今は書き込めません（上の帯を見てください）。');
+    if (writeBlocked()) return say('この部屋は終わりました（終えています）。名簿は直せません。');
+    if (heldInfo(outbox)) return say('止まっている書き込みがあります。先にそちらを片付けてください。');
+    flushMerge(true, true);
+    if (outbox.length) { kick(); return say('前に入れた点を送っています。送れたら、もう一度押してください。'); }
+    if (st.needs_upload) return say('この端末の点をまだ部屋に入れていません。入れてから戻してください。');
+    if (offline()) return say('電波がつながってから戻せます。');
+    if (lane) { H.busy = true; say(LANE_WAIT); const ok = await laneFree(); H.busy = false; if (dead) return false; if (!ok) return say('読み込み中です。少し待ってもう一度押してください。'); H.msg = null; return sendDirect(H, ops, redraw); }
+    const k = JSON.stringify(ops);
+    if (!H.p || H.p.k !== k) H.p = { k, op_id: uuid() }; // 返りが切れた後の押し直しは同じ op_id（倉庫は made 0）
+    lane = true; H.busy = true; H.msg = null; redraw();
+    let res;
+    try { res = await rpcRaw('mj_write', { p_room_id: rid, p_op_id: H.p.op_id, p_ops: ops }); }
+    catch (e) { res = { error: { message: String((e && e.message) || e) } }; }
+    lane = false; H.busy = false;
+    if (dead) return false;
+    const d = res && res.data, s = outboxStep(res);
+    if (s.kind !== 'retry') H.p = null;
+    if (s.kind === 'done') {
+      aizuOut(d);
+      const a = applyOps(st, ops, aopts({ direct: true, role: room.role }));
+      if (a.ok) { st = a.state; save(KEYR, st); }
+      sync();
+      if (!a.ok) { redraw(); return false; } // 写しに当たらない＝席に入れない（読み直しで合わせる）
+      return true;
+    }
+    if (s.kind === 'login') { loginStop(s.err); return false; }
+    if (s.kind === 'reload') { goneStop(); return false; }
+    if (s.kind === 'closed') { roomInfo({ closed: true }); render(); return false; }
+    if (s.kind === 'retry') return say('送れませんでした。電波を確かめてもう一度押してください。');
+    if (['dup', 'left', 'mj_role'].includes(s.err)) sync();
+    return say(meiboErr({ err: s.err }) || errText({ err: s.err, what: s.what, at: s.at }, 'write'));
+  }
+  const restoreOps = (mid) => [{ op: 'member_active', member_id: mid, active: true }];
   function addMember(nm) {
     const r = commit([{ op: 'member_add', member_id: uuid(), name: nm }]);
     if (!r.ok && r.err === 'dup') return { dup: r.member_id };
@@ -2136,7 +2301,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   function sumLine(c) {
     const W = c.want.toLocaleString('ja-JP');
     if (c.filled && c.got === c.want) return '<p class="r-check ok" id="eSum">✓ 素点の合計 ' + W + '</p>';
-    if (c.filled) return '<p class="r-check bad" id="eSum">素点の合計 ' + c.got.toLocaleString('ja-JP') + '・' + W + ' より ' + Math.abs(c.got - c.want).toLocaleString('ja-JP') + (c.got > c.want ? ' 多い' : ' 少ない') + '</p>';
+    if (c.filled) return '<p class="r-check bad" id="eSum">素点の合計 ' + boxNum(c.got) + '・' + W + ' より ' + Math.abs(c.got - c.want).toLocaleString('ja-JP') + (c.got > c.want ? ' 多い' : ' 少ない') + '</p>';
     return '<p class="r-check mada" id="eSum">素点の合計 ' + W + (c.nums ? '・残り ' + (c.rest < 0 ? '−' : '') + Math.abs(c.rest).toLocaleString('ja-JP') : '') + '</p>';
   }
   const sugText = (c, i) => (c.sug === i ? boxNum(c.rest) : '');
@@ -2150,7 +2315,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     {
       const c = liveCalc();
       // A13（11-23 司さん）＝全員の行の点のすぐ左に、いつも［上家］（押したら色だけ変わる・番号は出さない）
-      const lb = kamLabels(); // A13 v2 §1 [stop1]：描くたびに labels から（番号を消さない）
+      const lb = kamLabels(); // A13 v2 §1：描くたびに labels から（3w 12-02：字はいつも 上家・色だけ）
       // E1（A19 11-26 司さん）＝行は［名前］…［飛び賞］［上家］［点］・pt の字は消して点の箱を右端に。［飛び賞］は押した人がもらう（何人でも）
       // A29（絵 yakitori_e_v4）＝やきとりを使う卓だけ［焼鳥］（やきとりの人の行で押す）を前に・字を小さく（［飛び賞］は［飛賞］）
       const tb = tobiBtnOn(), yk = yakiBtnOn();
@@ -2288,6 +2453,8 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (m.what === 'yaki_old') return pre + '前の形のやきとりの枚数が残っているので、やきとりを数えられません';
     // 名を知る種だけ名で呼ぶ（知らない what は名前を当てない＝v1.1 任意5）
     if (m.what === 'mochi') return pre + '対局前の得点の合計が ' + fmtPt(m.diff) + ' pt 合いません'; // mochi §1-8
+    if (m.what === 'mochi_chip') return pre + '対局前のチップ・祝儀の合計が ' + fmtCnt(m.diff) + ' 枚 合いません'; // 4k §1-5
+    if (m.what === 'mochi_chip_val') return pre + '対局前のチップ・祝儀の1枚の pt が入っていません';
     const KN = { chip: 'チップ', shugi: '祝儀', yaki: 'やきとり', tobi: '飛び賞' };
     if (Object.prototype.hasOwnProperty.call(KN, m.what)) return pre + KN[m.what] + 'の合計が ' + fmtCnt(m.diff) + ' で合いません（' + (m.what === 'yaki' || m.what === 'tobi' ? KN[m.what] : 'チップ・祝儀') + 'を入れていません）';
     return pre + '知らない項目（' + String(m.what) + '）の合計が合いません';
@@ -2598,6 +2765,13 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const nb = box.querySelector('[data-new]');
     if (nb) nb.onclick = () => { const r = addMember(q('#pNew').value.trim()); if (r.err) { q('#pErr').textContent = r.err; return; } pickDone(r.mid || r.dup); };
     if (q('#pSame')) q('#pSame').onclick = () => pickDone(q('#pSame').dataset.m);
+    if (q('#pBack')) q('#pBack').onclick = async () => { // 3x：戻して入れる＝倉庫が ok の後だけ・押した時の選ぶ頁のままの時だけ席に入れる
+      const mid = q('#pBack').dataset.m, p0 = picking;
+      const ok = await sendDirect(backH, restoreOps(mid), () => { if (page === 'pick' && picking === p0 && el.querySelector('#pCand')) drawCand(); });
+      if (!ok) return;
+      backH.key = null;
+      if (page === 'pick' && picking === p0) { const i = el.querySelector('#pNew'); if (i) i.value = ''; pickDone(mid); } else render();
+    };
     if (q('#pOther')) q('#pOther').onclick = () => { const i = q('#pNew'); i.value = q('#pOther').dataset.n + '2'; drawCand(); i.focus(); };
   }
   function wireEdit() {
@@ -2660,7 +2834,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   unmountPrev = () => {
     flushMerge(true, true);
     dead = true;
-    clearInterval(poll); clearInterval(tick); clearTimeout(retryTimer); clearTimeout(mergeTimer); clearTimeout(gapTimer);
+    clearInterval(poll); clearInterval(tick); clearTimeout(retryTimer); clearTimeout(mergeTimer); clearTimeout(gapTimer); clearTimeout(firstTimer); clearTimeout(psTimer); // 4i
     leaveChan(); // 2c-2f：部屋を出る・別の部屋へ移る時は合図から外す
     document.removeEventListener('visibilitychange', onVis);
     window.removeEventListener('online', onOnline);
@@ -2670,7 +2844,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   mounted = true;
   joinChan(); // 2c-2f：控えの channel_key で合図に入る（無ければ最初の mj_read の後に roomInfo で入る）
   render();
-  sync(); // 開いた時（読み終えたら並びを送る）
+  if (!sync() && firstWait && offline()) firstDone('offline'); // 開いた時（読み終えたら並びを送る）・4i：電波なしで開いた＝待たない
   // D2 §3：リーグの対局は開いた時に日を決める（L＝開いている日か今日で session_add・L でない入＝開いている日を読むだけ）
   if (LG && !table && !room.closed && !stopped) needTable(() => render());
 }

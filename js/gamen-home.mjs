@@ -132,14 +132,19 @@ function resendAll(uid) {
   for (const rid of rids) sendDel(uid, rid);
 }
 window.addEventListener('online', () => resendAll(curUid));
+/* 3y（12-02 触り P3）：［消す］の確かめを開いた・カードを消した直後は並びが動く＝続けて押した2度目が隣の［対局に戻る］や［消す］に当たる。
+   その間（QUIET ms）だけ、カードのリンクと上の［消す］の押しを捨てる。確かめの［消す］［やめる］は捨てない（開いてすぐ押してよい） */
+const QUIET = 400;
+let quietTo = 0, quietSel = '';
 function onBox(ev) {
+  if (quietSel && performance.now() < quietTo && ev.target.closest(quietSel)) { ev.preventDefault(); return; } // 3y
   const b = ev.target.closest('button[data-x]');
   if (!b || b.disabled || !curUid) return;
   ev.preventDefault();
   const rid = b.dataset.rid, k = b.dataset.x;
-  if (k === 'ask') { ui.set(rid, { open: true }); repaint(); }
+  if (k === 'ask') { ui.set(rid, { open: true }); repaint(); quietTo = performance.now() + QUIET; quietSel = 'a.h-cont'; }
   else if (k === 'no') { ui.delete(rid); repaint(); }
-  else if (k === 'go') goDel(curUid, rid);
+  else if (k === 'go') { goDel(curUid, rid); quietTo = performance.now() + QUIET; quietSel = 'a.h-cont, .h-x'; }
 }
 
 const card = (rid, name, m, gate, own) => '<div class="h-card' + (own ? ' h-own' : '') + '" data-rid="' + esc(rid) + '"><a class="h-cont" href="/taikyoku.html?room=' + encodeURIComponent(rid) + '" data-rid="' + esc(rid) + '"><span class="h-l">続きの部屋</span><span class="h-r">' + esc(name) + '</span>' +
@@ -161,7 +166,8 @@ function cardsOf(uid, rows, t0) {
   const local = all.filter((x) => x && x.room_id && !delRow(x) && !doneNow.has(x.room_id) && !hideDel(uid, x.room_id)); // A32：消す印が在る＝控え・頭足しにも出さない
   if (!rows) return local.filter((x) => !finished(uid, x)).map((x) => localCard(uid, x)); // A11 の判じのまま
   // §2.1：読みより新しい消した印（この頁で消した部屋も）＝倉庫が返していても出さない・印も外さない
-  const late = new Set(all.filter((x) => x && x.room_id && (doneNow.has(x.room_id) || (typeof x.deleted_at === 'string' && Date.parse(x.deleted_at) >= t0))).map((x) => x.room_id));
+  // 3z（12-02 触り）：doneNow は控えに無い部屋（他の端末で作った＝控えの行が無い）もそのまま入れる。控えの中だけで拾うと、送りが通って印を外した後に消す前の読みでカードが戻った
+  const late = new Set([...doneNow, ...all.filter((x) => x && x.room_id && typeof x.deleted_at === 'string' && Date.parse(x.deleted_at) >= t0).map((x) => x.room_id)]);
   rows = rows.filter((r) => !late.has(r.room_id) && !hideDel(uid, r.room_id)); // A32：消す印が在る＝倉庫が返しても出さない（印は送りの返しで決める）
   const lx = new Map(all.filter((x) => x && x.room_id).map((x) => [x.room_id, x]));
   const ids = new Set(rows.map((r) => r.room_id));

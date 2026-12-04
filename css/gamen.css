@@ -270,14 +270,15 @@ a.bar-r { display: inline-flex; align-items: center; text-decoration: none; }
 .lg-roster .lg-ed { flex-wrap: wrap; gap: 8px; }
 .lg-roster .lg-ed .h-in { flex: 1 1 140px; }
 .lg-gone { margin-left: 28px; }
-.lg-row { flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
-.li.lg-row > span.lg-l { display: flex; white-space: normal; flex-direction: column; min-width: 0; flex: 1 1 140px; }
+.lg-row { flex-wrap: nowrap; padding-top: 6px; padding-bottom: 6px; justify-content: flex-start; } /* 12-04 夜：［削除］が無い行（確かめを開いた時・L でない行）でも［設定を変える］を右端へ跳ばさない（［削除］は margin-left auto で右端） */
+.li.lg-row > span.lg-l { display: flex; white-space: normal; flex-direction: column; min-width: 0; flex: 1 1 auto; } /* 12-04 夜：名前の幅だけ＝［設定を変える］は名前のすぐ右 */
 .lg-l .row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-l .lg-sb { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* 12-04 夜：下の字は部分ごとに1行（人数／作った日時）＝名前の欄の箱は字の幅ちょうど */
+.lg-l .lg-sep { display: none; }
 .lg-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.lg-row > .lg-btns { justify-content: flex-end; margin-left: auto; } /* 12-04 夜 司さん（絵5 赤丸）「設定を変えるを赤丸のところに寄せろ」＝［設定を変える］［削除］は2つ並べて右端（間 8px＝行の gap） */ /* 12-04 夜：リーグの行は［設定を変える］を名前のすぐ右（名簿の行は今の右寄せのまま） */
 .lg-btns:empty { display: none; }
 .li > span.lg-names { flex: 1 1 auto; white-space: normal; color: var(--c-ji-usui); }
-.lg-dates { flex-wrap: nowrap; gap: 4px; }
-.lg-date { width: 124px; max-width: none; flex: none; font-size: 16px; }
 .lg-mbtn { margin-left: 8px; }
 .lg-form .err { margin: 4px 4px 0; }
 /* D2 リーグの対局（d2_sadame v1.1 §3・絵 mahjong_league_v157 ②）＝［卓1］［卓2］…は横に流す（何卓でも）・14px 字＝高さ 36（押す所 44 は見えない ::after） */
@@ -291,6 +292,10 @@ a.bar-r { display: inline-flex; align-items: center; text-decoration: none; }
 .r-tk-add:disabled { opacity: .5; }
 .lg-play { justify-content: flex-end; }
 .lg-play .btn-s { display: inline-flex; align-items: center; text-decoration: none; }
+.lg-del-s { margin-left: 0; color: var(--c-aka); border-color: var(--c-aka); } /* 12-04 夜：行の右端の［削除］（危険色の字と枠・14px 字＝高さ 36・押す所 44 は .btn-s::after） */
+.lg-del-s[aria-pressed="true"] { background: var(--c-aka-usui); } /* 12-04 夜：確かめを開いている間の［削除］＝押された印（同じ場所・同じ大きさ） */
+.lg-row .btn-s { flex-shrink: 0; white-space: nowrap; } /* 12-04 夜 コンサル（絵5）：［設定を変える］と［削除］は1段目に並べる＝釦は縮めず、名前の欄（.lg-l）を縮めて「4人・作った …」を折り返す */
+.lg-del { display: flex; flex-direction: column; gap: 8px; align-items: stretch; margin-top: 16px; } /* 5x 消す確かめ */
 /* C2-0 ［これは私］（c20_sadame v2.1） */
 .r-me-tag { margin-left: 4px; padding: 0 4px; font-size: 11px; font-weight: 700; border: 1px solid currentColor; border-radius: 4px; }
 .r-me { display: flex; align-items: center; gap: 8px; margin: 4px 4px 8px; font-size: 14px; white-space: nowrap; }
@@ -324,6 +329,7 @@ a.bar-r { display: inline-flex; align-items: center; text-decoration: none; }
 .s-dt-h { color: var(--c-ji-usui); font-weight: 700; margin-top: 4px; }
 /* D3 途中経過（絵 v158 ③④） */
 .r-tochu-top { display: flex; justify-content: flex-end; margin: -4px 0 8px; }
+.r-vday { display: flex; justify-content: flex-start; margin: 0 0 8px; } /* 5v §3：見るだけの日を選ぶ */
 .r-tc { margin: 0 0 12px; padding: 10px; background: var(--c-men); border: 1px solid var(--c-sen); border-radius: 12px; }
 .r-tc-h { margin-bottom: 6px; font-size: 14px; font-weight: 700; }
 .r-tc-t { margin: 10px 0 4px; font-size: 14px; font-weight: 700; }
@@ -370,10 +376,28 @@ a.bar-r { display: inline-flex; align-items: center; text-decoration: none; }
 .s-fl-b { position: relative; height: 36px; padding: 0 14px; font: inherit; font-size: 14px; font-weight: 700; border: 1px solid var(--c-kon); border-radius: 18px; background: var(--c-men); color: var(--c-kon); }
 .s-fl-b::after, .s-sort::after { content: ""; position: absolute; inset: -4px 0; }
 .s-rk th { padding: 0 3px; }
+/* 5s 戦績 v2：期間とリーグの選び・表の題・名の下の数 */
+.s-sel { position: relative; height: 44px; max-width: 60%; padding: 0 30px 0 14px; font: inherit; font-size: 16px; font-weight: 700; border: 1px solid var(--c-kon); border-radius: 22px; color: var(--c-kon); -webkit-appearance: none; appearance: none; background: var(--c-men) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%2324467A'/%3E%3C/svg%3E") no-repeat right 12px center; text-overflow: ellipsis; }
+.s-fl .s-sp { flex: 1; }
+.s-lg[aria-pressed="true"] { background: var(--c-kon); color: var(--c-kon-ji); }
+.s-lgrow { display: flex; justify-content: flex-end; margin: 0 0 12px; }
+.s-lgrow .s-sel { max-width: 100%; }
+.s-ttl { margin: 0 0 2px; font-size: 15px; font-weight: 700; color: var(--c-ji); }
+.s-ttl-go { display: flex; align-items: center; gap: 8px; } .s-ttl-go > span { flex: 1; min-width: 0; }
+.s-naiyou { display: inline-flex; align-items: center; flex: none; text-decoration: none; } /* 5v：リーグの表の題の右の［内容］（36px・押す所44は ::after） */
+.s-cnt { display: block; margin: 1px 0 0; font-size: 12px; font-weight: 400; line-height: 1.35; color: var(--c-ji-usui); white-space: normal; }
+.s-pl button { font-size: 14px; }
 .s-sort { position: relative; height: 36px; padding: 0; font: inherit; font-size: 13px; font-weight: 600; border: 0; background: transparent; color: var(--c-ji-usui); white-space: nowrap; }
 .s-sort[aria-sort="ascending"], .s-sort[aria-sort="descending"] { color: var(--c-kon); font-weight: 700; }
-.s-rk td { height: 44px; padding: 0 3px; font-size: 16px; }
+.s-rk td { height: 44px; padding: 6px 3px; font-size: 15px; }
 .s-rk td:first-child { width: 36px; color: var(--c-ji-usui); }
+/* 5t：どの表も列の位置を同じに（全レート・レートごと・月・リーグで 合計／平均順位／半荘 がずれない）＝幅を決めて名前の列が残りを取る */
+.s-rk { table-layout: fixed; }
+.s-rk th:nth-child(1) { width: 36px; }
+.s-rk th:nth-child(3) { width: 84px; }
+.s-rk th:nth-child(4) { width: 72px; }
+.s-rk th:nth-child(5) { width: 44px; }
+.s-ci { white-space: nowrap; }
 .s-rk th:nth-child(2), .s-rk td.s-nmc { text-align: left; font-weight: 700; }
 .s-rate2 { margin: 8px 4px 0; font-size: 14px; color: var(--c-ji-usui); }
 .s-rate2 b { color: var(--c-ji); font-variant-numeric: tabular-nums; }
@@ -383,7 +407,6 @@ a.bar-r { display: inline-flex; align-items: center; text-decoration: none; }
 .s-acc summary::after { content: "›"; margin-left: auto; color: var(--c-ji-usui); transition: transform .15s; }
 .s-acc[open] summary::after { transform: rotate(90deg); }
 .s-acc[open] { padding-bottom: 12px; }
-.s-sh-bg { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .35); }
-.s-sh { position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; max-height: 80vh; overflow: auto; padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); background: var(--c-haikei); border-radius: 16px 16px 0 0; box-shadow: 0 -2px 12px var(--c-kage); }
-.s-sh .seg { margin: 0 0 4px; }
-.s-sh-go { width: 100%; margin-top: 16px; }
+/* 5u（コンサル 12-04）：名の下の数は名前の列から表の右端まで1行で（名前の列が狭く1項目1行＝15人で頁が長い）＝行は分けない（tbody tr の数を変えない）・数の行だけ右の3列（84+72+44＝200px）の下まではみ出す・数の列は上にそろえて数の行と重ねない */
+.s-rkc td { vertical-align: top; }
+.s-rkc td.s-nmc .s-cnt { width: calc(100% + 200px); }

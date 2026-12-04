@@ -1,6 +1,6 @@
 /* err-ji-sites.test.mjs — 4o（4o_sadame v5.1）：客に英字のコード・鍵・英語の文を見せない（字が出る所の見張り）
  * js/*.{mjs,js} と lib/*.{mjs,js} の、コメントでない行を 6つの形で拾う（paren・kagi・emsg・retm・orcode・labelk）。
- * 拾った行は KEEP（客に出ない中の値・数と名前だけの括弧＝34行・字そのまま）の中に在る時だけ緑。
+ * 拾った行は KEEP（客に出ない中の値・数と名前だけの括弧＝35行（5x：取り消したリーグの畳みの行を外し、league_delete の中の値 2行を足した）・字そのまま）の中に在る時だけ緑。
  *   直した 33 か所の元の字に戻った・新しく同じ形で漏らした ＝ 赤。
  * 自己確認（毎回走る）：直す前の 33 行を1つずつその file の写し（メモリの中）に足すと、33/33 が赤になるか。
  * ★見る範囲は この 6 つの形だけ★：'：' + esc(r.err) やテンプレートの ${r.err} のような形の外の漏れは拾わない
@@ -25,15 +25,16 @@ const KEEP = [
   ["js/gamen-core.mjs","const call = async () => { try { return await sb().rpc(fn, args); } catch (e) { return { error: { message: String((e && e.message) || e) } }; } };"],
   ["js/gamen-core.mjs","const at = res && (res.at || res.what);"],
   ["js/gamen-core.mjs","const at = res && (res.at || res.what);"],
-  ["js/gamen-league.mjs","h += '<button class=\"li\" type=\"button\" data-dead=\"' + esc(rid) + '\" aria-expanded=\"' + x.dead + '\"><span>取り消したリーグ（' + dead.length + '）</span><span class=\"li-v\"><span class=\"li-ya\" aria-hidden=\"true\">' + (x.dead ? '⌄' : '›') + '</span></span></button>';"],
+  ["js/gamen-core.mjs","const at = res && (res.at || res.what);"], // 5x errText league_delete（中の値）
+  ["js/gamen-league.mjs","const e = (res && res.err) || 'net', at = res && (res.at || res.what);"], // 5x sendDel（中の値）
   ["js/gamen-league.mjs","const e = (res && res.err) || 'net', at = res && (res.at || res.what);"],
   ["js/gamen-room.mjs","} catch (e) { return { error: { message: String((e && e.message) || e) } }; }"],
   ["js/gamen-room.mjs","} catch (e) { return { error: { message: String((e && e.message) || e) } }; }"],
   ["js/gamen-room.mjs","catch (e) { res = { error: { message: String((e && e.message) || e) } }; }"],
   ["js/gamen-room.mjs","const missT = (seats) => { const ms = p.seats.filter((m) => typed(m) !== null && !seats.includes(m)); return ms.length ? '（' + ms.map((m) => nameOf(m) + ' ' + boxNum(typed(m)) + '点').join('・') + ' は、この回に居ないので入れていません）' : ''; }; // 4n 止め2"],
-  ["js/gamen-room.mjs","entry.note = other.length ? '他の端末が先に ' + no + '回目を入れました（' + other.join('・') + '）' : '他の端末が先に ' + no + '回目を始めました。空いた所に打った点を入れました。';"],
+  ["js/gamen-room.mjs","entry.note = other.length ? '他の端末が先に ' + noT + 'を入れました（' + other.join('・') + '）' : '他の端末が先に ' + noT + 'を始めました。空いた所に打った点を入れました。';"],
   ["js/gamen-room.mjs","return '<div class=\"r-white\" id=\"' + pre + 'LgAsk\"><b>全部の卓を締めます（' + esc(parts.join('・')) + '）。まだ打っている卓はありませんか</b>' + open.map((x) => '<span>' + esc(x) + '</span>').join('') + '</div>' +"],
-  ["js/gamen-room.mjs","const ruleChangedText = (v) => { const k = uptoOf(v); return k > 0 ? 'ルールが変わりました（' + k + '回目まで前のルール）' : 'ルールが変わりました'; };"],
+  ["js/gamen-room.mjs","const ruleChangedText = (v) => { const k = uptoOf(v), r = v.rows.find((y) => y.no === k); return k > 0 ? 'ルールが変わりました（' + hanText(table && table.table_id, r ? r.hanchan_id : null, k) + 'まで前のルール）' : 'ルールが変わりました'; }; // 5w §5"],
   ["js/gamen-room.mjs","catch (e) { res = { error: { message: String((e && e.message) || e) } }; }"],
   ["js/gamen-room.mjs","'<button class=\"btn btn-main\" id=\"rNdSend\">名前を変えて送る</button><button class=\"btn btn-line\" id=\"rNdDrop\">捨てる（' + nm + 'さんの点は入りません）</button></div>';"],
   ["js/gamen-room.mjs","h += '<div class=\"r-tc\" id=\"tAll\"><div class=\"r-tc-h\">全体の順位　' + esc(lgName) + '（' + RB_HEAD[rb] + '・' + r.count + '半荘）</div><table><tr><th>順位</th><th>合計pt</th>' + (avg ? '<th>' + RB_HEAD[rb] + '</th>' : '') + '<th>半荘</th><th>うちチップ等</th></tr>';"],
@@ -110,7 +111,7 @@ function leaks(files) {
   return out;
 }
 console.log('err-ji-sites（6つの形・js/ と lib/）');
-ok('KEEP は 34 行・OLD は 33 行', KEEP.length === 34 && OLD.length === 33, KEEP.length + '/' + OLD.length);
+ok('KEEP は 35 行・OLD は 33 行', KEEP.length === 35 && OLD.length === 33, KEEP.length + '/' + OLD.length);
 const tree = readTree();
 ok('js/ と lib/ を読んだ', Object.keys(tree).some((k) => k.startsWith('js/')) && Object.keys(tree).some((k) => k.startsWith('lib/')));
 const now = leaks(tree);

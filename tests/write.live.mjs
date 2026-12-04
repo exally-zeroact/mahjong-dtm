@@ -187,7 +187,7 @@ const extraOps = (room) => A(...CASES.filter((c) => c[1] === room).flatMap((c) =
 const NAMES31 = ['member_add', 'session_add', 'table_add', 'hanchan_start', 'hanchan_order', 'cell_set', 'tobi_set', 'yaki_set', 'kyotaku_set', 'extra_add', 'settle_snap', 'hanchan_void', 'hanchan_unvoid',
   'member_rename', 'member_active', 'session_edit', 'table_edit', 'hanchan_seats', 'table_seats', 'extra_set',
   'member_link', 'member_unlink', 'member_relink', 'role_set', 'account_remove', 'room_leave', 'room_delete', 'room_undelete', 'room_secret', 'room_share', 'room_close',   // 段C で2つ
-  'league_create', 'league_save', 'league_owner_set',
+  'league_create', 'league_save', 'league_owner_set', 'league_delete',   // 5x
   'table_rules'];   // C4 で足した（中身の試験は tests/c4.live.mjs）
 /* ⑮ 2c-2c 部屋の op 4つ（write5_sadame.md v1.1）：⑭ の H14 で人と名簿の人をそろえる・送り直しは決めた op_id で */
 const WAo = (key, who, amr, room, ops, opid) => W(key, who, room, ops, opid).replace(asWho(who), asWhoA(who, amr));
@@ -360,7 +360,7 @@ const body = `
   ${W('hr1', 2, 'ra', A(O('session_add', { session_id: U(), date: '2026-11-28', rate: null }), O('history_revert')))}
   ${asWho(2)}
   arr := '{}';
-  for nm in select name from mahjong.mj_ops where name not in (${[...NAMES31, 'mochi_chip', 'mochi_rate'].map((n) => `'${n}'`).join(', ')}) order by name loop   /* 4k の後：mochi_chip・mochi_rate は作った op（not_yet でない・試験は mochi.live／mochichip.live） */
+  for nm in select name from mahjong.mj_ops where name not in (${[...NAMES31, 'mochi_chip', 'mochi_rate', 'table_next'].map((n) => `'${n}'`).join(', ')}) order by name loop   /* 4k の後：mochi_chip・mochi_rate は作った op（not_yet でない・試験は mochi.live／mochichip.live） */
     r := public.mj_write(ra, gen_random_uuid(), jsonb_build_array(jsonb_build_object('op', nm)));
     arr := arr || jsonb_build_object(nm, r);
   end loop;
@@ -1230,8 +1230,8 @@ const body = `
     ${W('g8g', 1, 'ra', A(tadA(DT4, SA, true)))}
     ${RS}
     ${W('g8h0', 1, 'ra', A(O('league_create', { league_id: DL2, name: 'D2b', date_from: '2026-11-01', date_to: '2026-11-30', players_main: 4, rules: R4r })))}
-    ${W('g8h', 1, 'ra', A(sadD(DS3, DL2, { date: '2026-12-01' })))}
-    ${W('g8h2', 1, 'ra', A(sadD(DS3, DL2, { date: '2026-10-31' })))}
+    ${undo('g8hu', `${W('g8h', 1, 'ra', A(sadD(DS3, DL2, { date: '2026-12-01' })))}`)}
+    ${undo('g8hu2', `${W('g8h2', 1, 'ra', A(sadD(DS3, DL2, { date: '2026-10-31' })))}`)}
     ${W('g8i', 1, 'ra', A(sadD(DS3, DL2, { rate: 50 })))}
     ${W('g8j', 1, 'ra', A(sadD(DS3, DL2, { rate: 100 })))}
     ${ROW('g8j_s', SLD(DS3, DL2))}
@@ -1797,7 +1797,7 @@ function check(out, lib, say) {
   ok('⑯ D2 締めの無い日が在るリーグの2日目 → dup what session（前の日の id）・何も書かない', isErr('g8e', 'dup', { what: 'session', session_id: DS1 }) && has('g8e', none), J([R('g8e'), d('g8e')]));
   ok('⑯ D2 alt 1（bool でない）→ bad at alt', isErr('g8f', 'bad', { at: 'alt' }) && has('g8f', none), J([R('g8f'), d('g8f')]));
   ok('⑯ D2 ふつうの日で alt → bad at alt', isErr('g8g', 'bad', { at: 'alt' }) && has('g8g', none), J([R('g8g'), d('g8g')]));
-  ok('⑯ D2 期間の外（後・前）→ bad at date', isOk('g8h0') && isErr('g8h', 'bad', { at: 'date' }) && isErr('g8h2', 'bad', { at: 'date' }) && has('g8h', none), J([R('g8h0'), R('g8h'), R('g8h2')]));
+  ok('⑯ D2 期間の外（後・前）でも session_add → ok（5x：期間の門は外した）', isOk('g8h0') && isOk('g8h') && isOk('g8h2'), J([R('g8h0'), R('g8h'), R('g8h2')]));
   ok('⑯ D2 主の rules と違う rate → bad at rate・同じ rate は ok', isErr('g8i', 'bad', { at: 'rate' }) && has('g8i', none) && isOk('g8j') && g('g8j_s').rate === 100 && g('g8j_s').alt === false,
     J([R('g8i'), R('g8j'), g('g8j_s')]));
   ok('⑯ D2 主だけのリーグで alt → bad at alt', isErr('g8k', 'bad', { at: 'alt' }) && has('g8k', none), J([R('g8k'), d('g8k')]));
@@ -2007,7 +2007,7 @@ const WAZA = [
   /* ⑯' D2（d2_sadame v1.1 §4） */
   ["D2 リーグの日の重なりの門を外す", 'mahjong_private.mj_w_op', "select x.id into v_ida from mahjong.sessions x where x.league_id = v_id2 and not x.voided", "select x.id into v_ida from mahjong.sessions x where false and x.league_id = v_id2 and not x.voided", null, '⑯ D2 締めの無い日が在るリーグの2日目'],
   ["A35 §6-2b 開いている開催日の alt を替えない", 'mahjong_private.mj_w_op', "rule_set_id_alt = v_ida, rule_version_alt = v_rva, version = x.version + 1 where x.id = v_ss.id;", "version = x.version + 1 where x.id = v_ss.id;", null, '⑯ D2 日の途中の league_save'],
-  ["D2 期間の門を外す", 'mahjong_private.mj_w_op', "if (g.date_from is not null and v_d < g.date_from)", "if false and (g.date_from is not null and v_d < g.date_from)", null, '⑯ D2 期間の外'],
+  ["5x 期間の門を戻す", 'mahjong_private.mj_w_op', "      -- 5x：期間の門は外した（司さん 12-04「期間とかあるしのけろ」・列 date_from／date_to は残して読まない）\n", "      if (g.date_from is not null and v_d < g.date_from) or (g.date_to is not null and v_d > g.date_to) then\n        perform mahjong_private.mj_w_bad(p_i, 'date');\n      end if;\n", null, '⑯ D2 期間の外'],
   ["D2 違う rate の門を外す", 'mahjong_private.mj_w_op', "if v_rate is not null and v_rate is distinct from v_x then perform mahjong_private.mj_w_bad(p_i, 'rate'); end if;", "null;", null, '⑯ D2 主の rules と違う rate'],
   ["D2 rate を主の rules から写さない", 'mahjong_private.mj_w_op', "      v_rate := v_x;", "      null;", null, '⑯ D2 alt の卓'],
   ["D2 alt の門を外す", 'mahjong_private.mj_w_op', "if v_alt and (s.league_id is null or s.rule_set_id_alt is null) then", "if false then", null, '⑯ D2 ふつうの日で alt'],

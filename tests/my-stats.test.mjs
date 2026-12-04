@@ -133,12 +133,24 @@ async function run(L, quiet) {
   ok('out は vs（相性）を作らない・in は作る', S('pt', {}, P2).groups[4].vs.length === 0 && pt.groups[4].vs.length > 0);
   ok('相性：m2 と5回・自分の rankSum 7', (() => { const x = pt.groups[4].vs.find((v) => v.member_id === 'm2'); return x && x.n === 5 && x.rankSum === 7 && x.name === '鈴木'; })(), J(pt.groups[4].vs));
   ok('出た部屋の数 outRooms', S('pt', {}, P2).outRooms === 1 && pt.outRooms === 0);
+  if (!quiet) console.log('■ 5t §1 全体（mergeGroups）・§3 on（項目のルール）');
+  const ALL5 = L.mergeGroups(ex.groups);
+  ok('全体：4人+3人＝n6・v は組の和（お金の見せ方）・rankSum 和・last 和', ALL5.key === 'all' && ALL5.n === ex.groups[4].n + ex.groups[3].n && ALL5.n === 6 && ALL5.v === ex.groups[4].v + ex.groups[3].v && ALL5.rankSum === ex.groups[4].rankSum + ex.groups[3].rankSum && ALL5.last === ex.groups[4].last + ex.groups[3].last, J(ALL5 && { n: ALL5.n, v: ALL5.v }));
+  ok('全体 pt：440+100＝540', L.mergeGroups(pt.groups).v === 540);
+  ok('全体：分布は位置ごと（4人＋3人）・推移の最後の sum＝v', (() => { const g4 = ex.groups[4].rankCounts, g3 = ex.groups[3].rankCounts; return J(ALL5.rankCounts) === J(g4.map((c, i) => c + (g3[i] || 0))) && ALL5.trend[ALL5.trend.length - 1].sum === ALL5.v; })(), J(ALL5.rankCounts));
+  ok('組が1つなら元の G をそのまま', L.mergeGroups({ 4: ex.groups[4] }) === ex.groups[4]);
+  ok('on：chip_pt10 整数の卓＝chip 立つ・shugi なし・tobi:false＝立たない', ex.groups[4].on.chip === true && ex.groups[4].on.shugi === false && ex.groups[4].on.tobi === false, J(ex.groups[4].on));
+  ok('on：mergeGroups は OR', (() => { const a = { ...ex.groups[4], on: { shugi: false, chip: false, yaki: false, tobi: true } }, b = { ...ex.groups[3], on: { shugi: true, chip: false, yaki: false, tobi: false } }; const m = L.mergeGroups({ 4: a, 3: b }); return m.on.tobi && m.on.shugi && !m.on.chip && !m.on.yaki; })());
+  ok('on：既定の飛び（tobi:true）の卓は 0 回でも tobi 立つ', (() => { const st2 = build(); for (const t of st2.tables) t.rules = { ...t.rules, tobi: true, tobi_pt: 10 }; const r = L.myStats(pagesOf([inRow(st2)]), { mode: 'pt' }); return r.ok && r.groups[4].on.tobi === true && r.groups[4].tobi === 0; })());
   if (!quiet) console.log('■ 絞り（filter・players）');
   ok('期間 11-21 だけ：n4 v290', (() => { const r = S('pt', { filter: { from: '2026-11-21', to: '2026-11-21' } }); return r.ok && r.groups[4].n === 4 && r.groups[4].v === 290 && !r.groups[3]; })());
   ok('レート 50 だけ：n4・レートなしの組＝3人だけ', S('pt', { filter: { rate: 50 } }).groups[4].n === 4 && S('pt', { filter: { rate: null } }).groups[3].n === 1 && !S('pt', { filter: { rate: null } }).groups[4]);
   ok('場所 雀荘A：n1', S('pt', { filter: { place: '雀荘A' } }).groups[4].n === 1);
   ok('リーグ無しの日だけ（league null）＝全部', S('pt', { filter: { league: null } }).groups[4].n === 5);
-  ok('players 3 だけ', (() => { const r = S('pt', { players: 3 }); return r.ok && !r.groups[4] && r.groups[3].n === 1; })());
+  ok('5s リーグ全体（inLeague）＝リーグの日 s2 だけ n4・リーグの無い時は0', (() => { const s5 = build(); s5.sessions.find((s) => s.session_id === 's2').league_id = 'L1'; const r = L.myStats(pagesOf([inRow(s5)]), { mode: 'pt', filter: { inLeague: true } }); const r0 = S('pt', { filter: { inLeague: true } }); return r.ok && r.groups[4].n === 4 && !r.groups[3] && r0.ok && !r0.groups[4] && !r0.groups[3]; })());
+  ok('5s 半荘のやきとり（yaki_r）を回に数える＝焼鳥のルールの時だけ・席の印のまま', (() => { const Y = (on) => { const s5 = build(); const t = s5.tables.find((x) => x.table_id === 't1'); t.rules = { ...t.rules, yakitori: on, yakitori_pt: 10 }; s5.hanchans.find((h) => h.hanchan_id === 'h1').yaki_r = [0, 3]; s5.hanchans.find((h) => h.hanchan_id === 'h1').yaki_version = 2; const r = L.myStats(pagesOf([inRow(s5)]), { mode: 'pt' }); return r.ok ? r.groups[4].extras.yaki : -1; }; return Y(true) === 1 && Y(false) === 0 && S('pt').groups[4].extras.yaki === 0; })());
+  ok('5s inLeague は true だけ（false・1 は止める）', S('pt', { filter: { inLeague: false } }).err === 'filter' && S('pt', { filter: { inLeague: 1 } }).err === 'filter');
+  ok('players 3 だけ',(() => { const r = S('pt', { players: 3 }); return r.ok && !r.groups[4] && r.groups[3].n === 1; })());
   ok('形の違う mode・players・filter は止める', S('x').err === 'mode' && S('pt', { players: 5 }).err === 'players' && S('pt', { filter: { from: '11/21' } }).err === 'filter' && S('pt', { filter: { zz: 1 } }).err === 'filter');
   if (!quiet) console.log('■ 出た後の印（afterLeave＝al.h のうち groups に足した半荘だけ）');
   const AL = { t: ['t4', 't6'], h: ['h6', 'h3b', 'h9'] };
@@ -250,7 +262,12 @@ if (!self) {
     ['more を見ない', 'if (d.more !== !last) return', 'if (false) return'],
     ['at を見ない', "else if (canon(d.at) !== canon(at)) return { ok: false, err: 'unloaded' };", ''],
     ['out にも相性を作る', "if (row.side === 'in') {", 'if (true) {'],
+    ['5s inLeague を見ない', "if (f.inLeague === true && !isStr(s.league_id)) return false;", ''],
+    ['5s 半荘のやきとりを数えない', 'if (b.yaki) g.extras.yaki++;', ''],
+    ['5s inLeague に何でも通す', "if (f.inLeague !== undefined && f.inLeague !== true) return false;", ''],
     ['2頁目からも unlinked を求める', 'if (i === 0 && !v2 && !(isObj(d.unlinked)', 'if (!v2 && !(isObj(d.unlinked)'],
+    ['5t 全体の v を足さない', 'mg.n += g.n; mg.v = addS(mg.v, g.v);', 'mg.n += g.n;'],
+    ['5t on を OR しない', 'if (g.on && g.on[k]) mg.on[k] = true;', 'if (false) mg.on[k] = true;'],
   ];
   let p = 0, f = 0;
   console.log('[my-stats --self-test] lib をわざと壊して赤になるか');

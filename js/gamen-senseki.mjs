@@ -8,18 +8,31 @@
  * 数＝★lib/my-stats.mjs の myComplete／myNameStats だけ★（この画面は式を持たない・足すのは lib が返した v の並べと表示だけ）。
  * ★警告と説明の帯は出さない（司さん 11-27 v158「警告文いらん」）★＝skipped は出さない・
  *   残すのは読めなかった時の「戦績を全部読めていません」＋［もう一度］だけ（1頁目から読み直す）。
+ * ★12-04 MEIBO-merge（memory/mahjong_tataki_2026-11-20/meibo_merge_sadame_v1.md v2.2 §4）＝戦績の名前まとめ★：読みは mj_my_names（rev と組）も一緒・数は lib の myNameStats に groups を渡すだけ。
+ *   v2.3（12-04 深夜 司さん）＝一覧の「全レート」の題の右に［名前を統一］→表の上の窓で2つ以上選んで［まとめる］（一覧のまま）。人の頁は［名前を変える］・まとめた組だけ［元の名前に分ける］。
+ *   「n つの名前」は出さない（司さん「わざわざ2つの名前とか出さなくていい」）。書きは mj_name_group(rev, op)。
+ *   失敗：mj_session＝ログインの窓／stale＝読み直して押した結果と同じなら何も出さない・違えば「別の端末で変わりました」／group_gone＝「別の端末で変わりました」＋読み直し／
+ *   key_unknown＝全部読み直す／回数の止め・読めない＝「戦績を全部読めていません」＋［もう一度］（組が読めなければ一覧も出さない）。
  */
 import { needLogin, showLogin, rpc, $, esc } from './gamen-core.mjs';
 import { fitNums } from './fit-num.mjs'; // 4g：合計の箱の大きい数
-import { myComplete, myNameStats, histTables, mergeGroups } from '../lib/my-stats.mjs';
+import { myComplete, myNameStats, histTables, mergeGroups, mergeBlocks, GROUP_KEY } from '../lib/my-stats.mjs';
+import { shownName, namesRes, sameAsPressed } from '../lib/name-group.mjs';
 import { NEWER_TEXT, tableRate } from '../lib/room-state.mjs';
 import { addS } from '../lib/safe-int.mjs';
 import { COMBO_LABEL } from '../lib/players-label.mjs';
 import { setBack, fitBar } from './appbar.mjs'; // 4j：人の名前の題が長い時
 
 const READ_FAIL = '戦績を全部読めていません';
+const CHANGED = '別の端末で変わりました';
+const BLOCK = '同じ卓に2人とも座っているのでまとめられません';
 
 let pages = null;      // 読み切った頁（myComplete が ok の物だけ置く）
+let names = null;      // MEIBO-merge：{ rev, groups }（mj_my_names・namesRes が ok の物だけ）
+let pnl = null;        // 人の頁の開いた窓：{ k: 'mg', picked: Set, nm, own, blocks, err } ｜ { k: 'rn', nm, err } ｜ { k: 'sp' }・null＝閉じている
+let msg = '';          // 「別の端末で変わりました」（次に押すまで）
+let sending = false;
+const stats = (o) => myNameStats(pages, { ...o, groups: names ? names.groups : [] }); // 数は lib だけ（組を渡すだけ）
 let readSeq = 0;
 let players = 'all';  // 組（'all'＝全体｜4｜3｜'4y'）・5t §1：開いた時は全体（組を足した数＝lib mergeGroups）
 const filt = { league: undefined, rate: undefined, period: undefined }; // undefined＝絞らない・null＝「無し」
@@ -44,8 +57,13 @@ const rateText = (r) => (r === null ? 'レート無し' : '1pt＝' + r);
 /* ── 読み（頁を全部） ── */
 async function loadAll() {
   const seq = ++readSeq;
-  pages = null;
+  pages = null; names = null;
   draw({ loading: true });
+  const nr = await rpc('mj_my_names', {});
+  if (seq !== readSeq) return;
+  if (nr && nr.err === 'mj_session') { showLogin(() => loadAll()); return; }
+  const nm = namesRes(nr);
+  if (!nm) { draw({ fail: true }); return; } // 組が読めなければ一覧も出さない（まとめを空のまま並べない）
   const got = [];
   let after = null, at = null;
   for (;;) {
@@ -60,8 +78,19 @@ async function loadAll() {
   }
   const c = myComplete(got);
   if (!c.ok) { draw({ fail: true }); return; }
-  pages = got;
+  pages = got; names = nm;
   draw({});
+}
+/* 組だけ読み直す（書いた後・stale・group_gone）＝読めなければ一覧も出さない（null） */
+async function reNames() {
+  const seq = readSeq;
+  const nr = await rpc('mj_my_names', {});
+  if (seq !== readSeq) return null;
+  if (nr && nr.err === 'mj_session') { showLogin(() => loadAll()); return null; }
+  const nm = namesRes(nr);
+  if (!nm) { pages = null; names = null; draw({ fail: true }); return null; }
+  names = nm;
+  return nm;
 }
 
 /* 3s（12-01 司さん「日付と時間で管理できるやろ」）：リーグの札＝名＋作った日時（リーグの一覧 A24 と同じ M/D H:MM・端末の時刻）。絞りの値は league_id のまま。created_at が無い・読めない時は名だけ */
@@ -149,7 +178,7 @@ const pickF = (v) => (isMg(v) ? { leagues: (curLg.find(([id]) => id === v) || [0
 const baseF = () => (lgView ? (lgPick === undefined ? { inLeague: true } : pickF(lgPick)) : {});
 /* 組ごとの半荘の数（組の札と、開いた時の組＝半荘の多い組・同じなら 4人・4人3打ち・3人の順） */
 function groupNs() {
-  const all = myNameStats(pages, { filter: filterObj(baseF()), mode: 'pt', players: 'all' });
+  const all = stats({ filter: filterObj(baseF()), mode: 'pt', players: 'all' });
   const o = { 4: 0, '4y': 0, 3: 0 };
   if (all.ok) for (const x of all.names) for (const k of Object.keys(o)) o[k] += (x.groups[k] && x.groups[k].n) || 0;
   return o;
@@ -161,7 +190,7 @@ const onOf = (g, k) => !!(g.on && g.on[k]) || cntOf(g, k) !== 0; // 5t §3：ル
 const sgn = (n) => (n > 0 ? '+' : n < 0 ? minus : '') + Math.abs(n);
 const cntText = (g, keys) => keys.map(([k, lb, sg]) => '<span class="s-ci">' + lb + ' ' + (sg ? sgn(cntOf(g, k)) : cntOf(g, k)) + '</span>').join('・'); // 5t：項目の中で折り返さない（「や/きとり」）・項目の間でだけ折る
 const gOf = (groups) => (players === 'all' ? mergeGroups(groups) : groups[players]); // 5t §1
-const rowsOf = (f) => { const r = myNameStats(pages, { filter: filterObj(f), mode: 'pt', players }); return r.ok ? r.names.map((x) => ({ x, g: gOf(x.groups) })).filter((y) => y.g && y.g.n > 0) : []; };
+const rowsOf = (f) => { const r = stats({ filter: filterObj(f), mode: 'pt', players }); return r.ok ? r.names.map((x) => ({ x, g: gOf(x.groups) })).filter((y) => y.g && y.g.n > 0) : []; };
 function setBar(pname) {
   const a = document.querySelector('.appbar .back'), t = document.querySelector('.appbar h1');
   if (t) t.textContent = person === null ? '戦績' : pname || '戦績';
@@ -175,14 +204,14 @@ function draw(o) {
   const main = $('vStats');
   main.hidden = false;
   if (o.loading) { main.innerHTML = '<p class="empty" id="sLoading">読み込んでいます</p>'; return; }
-  if (o.fail) { main.innerHTML = failHtml(false); $('sRetry').onclick = () => loadAll(); return; }
+  if (o.fail || !pages || !names) { main.innerHTML = failHtml(false); $('sRetry').onclick = () => loadAll(); return; } // MEIBO-merge：組が読めていなければ一覧も出さない
   const ch = choices();
   curLg = ch.league;
   if (lgPick !== undefined && !ch.league.some(([id]) => id === lgPick)) lgPick = undefined;
   const ns = groupNs();
   const have = [4, '4y', 3].filter((k) => ns[k] > 0);
   if (lgView || (players !== 'all' && !have.includes(players))) players = 'all'; // 5t §1：選んだ組がこの絞りに無ければ全体へ・5v：リーグは人数で分けない＝全体
-  const res = myNameStats(pages, { filter: filterObj(baseF()), mode: 'pt', players });
+  const res = stats({ filter: filterObj(baseF()), mode: 'pt', players });
   if (!res.ok) {
     main.innerHTML = failHtml(res.err === 'newer');
     const b = $('sRetry'); if (b) b.onclick = () => loadAll();
@@ -195,6 +224,7 @@ function draw(o) {
   const pname = person === null ? '' : P ? P.x.name : (res.names.find((x) => x.key === person) || { name: '' }).name;
   setBar(pname);
   let h = ctlHtml(ch); // 5s：人の頁でも上の1行（期間・リーグ）で見方を変える
+  if (msg) h = '<p class="s-msg" id="sMsg" role="status">' + esc(msg) + '</p>' + h; // MEIBO-merge：別の端末で変わりました
   if (person === null) {
     if (have.length >= 2 && !lgView) h += '<div class="seg s-pl" id="sPl">' + PL_CHOICE.filter(([v]) => v === 'all' || have.includes(v)).map(([v, lb]) => '<button type="button" data-v="' + v + '" aria-pressed="' + (String(v) === String(K)) + '">' + esc(lb) + '</button>').join('') + '</div>';
     h += lgView ? leagueBody(ch, unit) : section({}, ch, unit) || emptyP();
@@ -203,6 +233,7 @@ function draw(o) {
   main.innerHTML = h;
   fitNums(main, '.s-big b'); // 4g
   wire(ch);
+  wireAct(P ? P.x : null);
 }
 const emptyP = () => '<p class="empty" id="sEmpty">' + (filt.period !== undefined || lgView ? 'この絞りでは半荘がありません' : 'まだ戦績はありません') + '</p>';
 /* 5s：上の1行＝［全期間 ▼］（月ごと・左）…［リーグ］（右端・12-04 夜 司さん）。［リーグ］の時は右上に［全部のリーグ ▼］ */
@@ -219,7 +250,7 @@ function ctlHtml(ch) {
 function section(extra, ch, unit) {
   const top = rowsOf(extra);
   if (!top.length) return '';
-  let h = cardHtml('全レート', top, unit, 'sRank');
+  let h = cardHtml('全レート', top, unit, 'sRank', undefined, undefined, true); // v2.3：題の右に［名前を統一］
   const rs = ch.rate.map(([r, lb]) => [r, lb, rowsOf({ ...extra, rate: r })]).filter((x) => x[2].length);
   if (rs.length >= 2) for (const [r, lb, rows] of rs) h += cardHtml(lb, rows, unit, null, r);
   return h;
@@ -242,10 +273,12 @@ function leagueBody(ch, unit) {
   for (const [id, lb] of ls) { if (isMg(id)) continue; const rows = rowsOf({ league: id }); if (rows.length) h += cardHtml(lb, rows, unit, null, undefined, id); }
   return h;
 }
-function cardHtml(title, rows, unit, id, rate, lg) {
+function cardHtml(title, rows, unit, id, rate, lg, mg) {
   const rid = lg !== undefined ? lgRoom.get(lg) : undefined; // 5v：リーグの表の題の右に［内容］＝そのリーグの対局の画面を見るだけで開く
-  const go = rid ? '<a class="btn-s s-naiyou" data-naiyou="' + esc(lg) + '" href="taikyoku.html?room=' + encodeURIComponent(rid) + '&amp;league=' + encodeURIComponent(lg) + '&amp;view=1">内容</a>' : '';
-  return '<div class="card s-rank"' + (rate !== undefined ? ' data-rate="' + (rate === null ? 'none' : rate) + '"' : '') + (lg !== undefined ? ' data-lg="' + esc(lg) + '"' : '') + '><p class="s-ttl' + (go ? ' s-ttl-go' : '') + '"><span>' + esc(title) + '</span>' + go + '</p>' + rankHtml(rows, unit, id) + '</div>';
+  const mgOn = mg && mgCands().length >= 2; // v2.3：まとめる候補が2つ未満なら［名前を統一］を出さない
+  const go = rid ? '<a class="btn-s s-naiyou" data-naiyou="' + esc(lg) + '" href="taikyoku.html?room=' + encodeURIComponent(rid) + '&amp;league=' + encodeURIComponent(lg) + '&amp;view=1">内容</a>'
+    : mgOn ? '<button type="button" class="btn-s s-naiyou" id="sMgOpen" aria-expanded="' + (pnl?.k === 'mg') + '">名前を統一</button>' : '';
+  return '<div class="card s-rank"' + (rate !== undefined ? ' data-rate="' + (rate === null ? 'none' : rate) + '"' : '') + (lg !== undefined ? ' data-lg="' + esc(lg) + '"' : '') + '><p class="s-ttl' + (go ? ' s-ttl-go' : '') + '"><span>' + esc(title) + '</span>' + go + '</p>' + (mgOn ? mgHtml() : '') + rankHtml(rows, unit, id) + '</div>';
 }
 
 function rankHtml(rows, unit, id) {
@@ -267,7 +300,7 @@ function rankHtml(rows, unit, id) {
 
 function personHtml(x, g, unit, ch) {
   const PN = g.players;
-  let h = '<div class="card s-grp" data-pl="' + g.key + '"><div class="s-big"><div><b class="' + cls(g.v) + '">' + fmtV(g.v) + '</b><small>合計' + unit + '</small></div>' +
+  let h = nameActHtml(x) + '<div class="card s-grp" data-pl="' + g.key + '"><div class="s-big"><div><b class="' + cls(g.v) + '">' + fmtV(g.v) + '</b><small>合計' + unit + '</small></div>' +
     '<div><b>' + avg(g.rankSum, g.n) + '</b><small>平均順位</small></div><div><b>' + g.n + '</b><small>半荘</small></div></div>';
   h += '<p class="s-rate2">トップ率 <b>' + pct(g.top, g.n) + '</b>　ラス率 <b>' + pct(g.last, g.n) + '</b></p>';
   const pk = CNT.filter(([k]) => onOf(g, k)); // 5t §3
@@ -300,7 +333,7 @@ function rateHtml(key, K, unit, ch) {
   if (filt.rate !== undefined || !ch.rate.length) return '';
   let rows = '';
   for (const [r, lb] of ch.rate) {
-    const x = myNameStats(pages, { filter: filterObj({ ...baseF(), rate: r }), mode: 'pt', players });
+    const x = stats({ filter: filterObj({ ...baseF(), rate: r }), mode: 'pt', players });
     const y = x.ok ? x.names.find((z) => z.key === key) : null;
     const q = y && gOf(y.groups);
     if (!q || !q.n) continue;
@@ -334,7 +367,7 @@ function histHtml(gs, key) {
 
 function wire(ch) {
   if ($('sPer')) $('sPer').onchange = (e) => { filt.period = e.target.value === '' ? undefined : e.target.value; draw({}); };
-  if ($('sLg')) $('sLg').onclick = () => { lgView = !lgView; lgPick = undefined; draw({}); };
+  if ($('sLg')) $('sLg').onclick = () => { lgView = !lgView; lgPick = undefined; pnl = null; draw({}); };
   if ($('sLgPick')) $('sLgPick').onchange = (e) => { lgPick = e.target.value === '' ? undefined : e.target.value; draw({}); };
   for (const b of document.querySelectorAll('#sPl button')) b.onclick = () => { players = b.dataset.v === 'all' || b.dataset.v === '4y' ? b.dataset.v : Number(b.dataset.v); draw({}); };
   for (const b of document.querySelectorAll('[data-sort]')) b.onclick = () => {
@@ -343,15 +376,117 @@ function wire(ch) {
     draw({});
   };
   for (const tr of document.querySelectorAll('[data-person]')) tr.onclick = () => {
-    mainScroll = window.scrollY; person = tr.dataset.person; openAcc.clear(); openHist.clear();
+    mainScroll = window.scrollY; person = tr.dataset.person; openAcc.clear(); openHist.clear(); pnl = null; msg = '';
     history.pushState({ sk: person }, ''); draw({}); window.scrollTo(0, 0);
   };
   for (const d of document.querySelectorAll('[data-acc]')) d.addEventListener('toggle', () => { if (d.open) openAcc.add(d.dataset.acc); else openAcc.delete(d.dataset.acc); });
   for (const tr of document.querySelectorAll('[data-hist]')) tr.onclick = () => { const k = tr.dataset.hist; openHist.has(k) ? openHist.delete(k) : openHist.add(k); draw({}); };
 }
+/* ── MEIBO-merge §4（v2.3）：一覧の［名前を統一］・人の頁の［名前を変える］［元の名前に分ける］（自分の戦績の見え方だけ） ── */
+const NAME_ERR = '名前は1〜20字です';
+/* まとめる候補＝絞らない全部の行（まとめた組は1行）から、組に入っている key だけの行（同じ卓に2人が座った分）を除く */
+function mgCands() {
+  const r = stats({ mode: 'pt', players: 'all' });
+  if (!r.ok) return [];
+  const inG = new Set(names.groups.flatMap((g) => g.keys));
+  return r.names.filter((y) => !(y.group_id === null && inG.has(y.keys[0])));
+}
+const blockText = (b) => md(b.date) + ' ' + esc(roomName(b.room)) + (b.label ? '・' + esc(b.label) : '');
+/* v2.3：［名前を統一］の窓＝一覧の名前にチェック（2つ以上で［まとめる］）・出す名前は選んだ名前の字か自分で打つ */
+function mgHtml() {
+  if (!pnl || pnl.k !== 'mg') return '';
+  const cs = mgCands();
+  const pk = cs.filter((y) => pnl.picked.has(y.key));
+  let h = '<div class="s-pnl s-mgp" id="sMg">';
+  h += cs.map((y) => '<label class="s-ck"><input type="checkbox" data-mgk="' + esc(y.key) + '"' + (pnl.picked.has(y.key) ? ' checked' : '') + '><span>' + esc(y.name) + '</span></label>').join('');
+  if (pk.length >= 2) {
+    const opts = pk.map((y) => y.name).filter((v, i, a) => a.indexOf(v) === i);
+    h += '<p class="sec-h s-sub">出す名前</p><div id="sMgNms">' + opts.map((n) => '<label class="s-ck"><input type="radio" name="sMgNm" value="' + esc(n) + '"' + (pnl.own === null && pnl.nm === n ? ' checked' : '') + '><span>' + esc(n) + '</span></label>').join('') + '</div>';
+    h += '<input class="s-in" id="sMgIn" type="text" aria-label="出す名前を打つ" placeholder="自分で打つ" autocomplete="off" value="' + esc(pnl.own ?? '') + '">';
+  }
+  if (pnl.blocks) h += '<div class="s-blk" id="sMgBlock"><b>' + BLOCK + '</b>' + pnl.blocks.map((b) => '<span>' + blockText(b) + '</span>').join('') + '</div>';
+  if (pnl.err) h += '<p class="err" id="sPnlErr">' + esc(pnl.err) + '</p>';
+  return h + '<div class="s-pbtn"><button type="button" class="btn btn-line" id="sPnlNo">やめる</button><button type="button" class="btn btn-main" id="sMgGo"' + (pk.length >= 2 ? '' : ' disabled') + '>まとめる</button></div></div>';
+}
+function nameActHtml(x) {
+  const canSplit = !!x.group_id && x.keys.length >= 2; // まとめた組だけ（1名の組＝名前を変えただけ）
+  let h = '<div class="s-act" id="sAct"><button type="button" class="btn-s" id="sRnOpen" aria-expanded="' + (pnl?.k === 'rn') + '">名前を変える</button>'
+    + (canSplit ? '<button type="button" class="btn-s" id="sSpOpen" aria-expanded="' + (pnl?.k === 'sp') + '">元の名前に分ける</button>' : '') + '</div>';
+  if (!pnl) return h;
+  if (pnl.k === 'rn') {
+    h += '<div class="card s-pnl" id="sRn"><input class="s-in" id="sRnIn" type="text" aria-label="新しい名前" autocomplete="off" value="' + esc(pnl.nm) + '">';
+    if (pnl.err) h += '<p class="err" id="sPnlErr">' + esc(pnl.err) + '</p>';
+    h += '<div class="s-pbtn"><button type="button" class="btn btn-line" id="sPnlNo">やめる</button><button type="button" class="btn btn-main" id="sRnGo">変える</button></div></div>';
+  } else if (pnl.k === 'sp') {
+    h += '<div class="card s-pnl" id="sSp"><p class="s-q">元の名前に分けますか</p>'
+      + '<div class="s-pbtn"><button type="button" class="btn btn-line" id="sPnlNo">やめる</button><button type="button" class="btn btn-main" id="sSpGo">分ける</button></div></div>';
+  }
+  return h;
+}
+/* 書いた後に今の人の行を組の鍵へ（まとめ・名前の変更で行の鍵が変わる） */
+const goGroupOf = (k) => () => {
+  const g = names.groups.find((y) => y.keys.includes(k));
+  const nk = g ? GROUP_KEY + g.group_id : k;
+  if (nk !== person) { person = nk; history.replaceState({ sk: person }, ''); }
+  draw({});
+};
+/* 書く＝mj_name_group(rev, op)。ok＝組を読み直して done／stale＝読み直して押した結果と同じなら done（2度押し・送り直し）・違えば「別の端末で変わりました」／
+   group_gone＝「別の端末で変わりました」＋読み直し／key_unknown＝全部読み直す／mj_session＝ログインの窓／他（回数の止め・電波・読めない）＝「戦績を全部読めていません」＋［もう一度］ */
+async function send(op, done) {
+  if (sending || !names) return;
+  sending = true; msg = '';
+  for (const b of document.querySelectorAll('.s-pnl button')) { b.disabled = true; b.setAttribute('aria-busy', 'true'); }
+  const res = await rpc('mj_name_group', { p_rev: names.rev, p_op: op });
+  sending = false;
+  if (res && res.ok === true) { pnl = null; if (await reNames()) done(); return; }
+  if (res && res.err === 'mj_session') { pnl = null; draw({}); showLogin(() => loadAll()); return; }
+  if (res && (res.err === 'stale' || res.err === 'group_gone')) {
+    pnl = null;
+    if (!(await reNames())) return;
+    if (res.err === 'stale' && sameAsPressed(names.groups, op)) { done(); return; }
+    msg = CHANGED; draw({}); return;
+  }
+  if (res && res.err === 'key_unknown') { pnl = null; loadAll(); return; }
+  pnl = null; draw({ fail: true });
+}
+function wireAct(x) { // x＝人の頁の人（一覧では null）
+  const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
+  const open = (k, v) => () => { msg = ''; pnl = pnl && pnl.k === k ? null : v(); draw({}); };
+  on('sMgOpen', open('mg', () => ({ k: 'mg', picked: new Set(), nm: null, own: null, blocks: null, err: '' })));
+  on('sRnOpen', open('rn', () => ({ k: 'rn', nm: x.name, err: '' })));
+  on('sSpOpen', open('sp', () => ({ k: 'sp' })));
+  on('sPnlNo', () => { pnl = null; draw({}); });
+  for (const c of document.querySelectorAll('[data-mgk]')) c.onchange = () => {
+    if (c.checked) pnl.picked.add(c.dataset.mgk); else pnl.picked.delete(c.dataset.mgk);
+    pnl.blocks = null; pnl.err = '';
+    const cs = mgCands(), ns = [...pnl.picked].map((k) => (cs.find((y) => y.key === k) || {}).name).filter(Boolean); // 選んだ順
+    if (!ns.includes(pnl.nm)) pnl.nm = ns[0] ?? null; // 出す名前＝選んだ名前の字（初めは初めに選んだ名）
+    draw({});
+  };
+  for (const r of document.querySelectorAll('input[name="sMgNm"]')) r.onchange = () => { pnl.nm = r.value; pnl.own = null; const i = $('sMgIn'); if (i) i.value = ''; };
+  if ($('sMgIn')) $('sMgIn').oninput = (e) => { pnl.own = e.target.value === '' ? null : e.target.value; for (const r of document.querySelectorAll('input[name="sMgNm"]')) r.checked = pnl.own === null && r.value === pnl.nm; };
+  if ($('sRnIn')) $('sRnIn').oninput = (e) => { pnl.nm = e.target.value; };
+  on('sMgGo', async () => {
+    const cs = mgCands().filter((y) => pnl.picked.has(y.key));
+    if (cs.length < 2) return;
+    const nm = shownName(pnl.own !== null ? pnl.own : pnl.nm);
+    if (!nm) { pnl.err = NAME_ERR; draw({}); return; }
+    const b = mergeBlocks(pages, cs.map((y) => y.keys)); // 絞らない全部の頁で、同じ卓に座った2つを止める
+    if (!b.ok) { pnl = null; draw({ fail: true }); return; }
+    if (b.blocks.length) { pnl.blocks = b.blocks; pnl.err = ''; draw({}); return; }
+    await send({ op: 'merge', keys: [...new Set(cs.flatMap((y) => y.keys))], shown_name: nm }, () => draw({})); // v2.3：まとめた後は一覧のまま
+  });
+  on('sRnGo', async () => {
+    const nm = shownName(pnl.nm);
+    if (!nm) { pnl.err = NAME_ERR; draw({}); return; }
+    await send(x.group_id ? { op: 'rename', group_id: x.group_id, shown_name: nm } : { op: 'rename', key: x.keys[0], shown_name: nm }, goGroupOf(x.keys[0]));
+  });
+  on('sSpGo', async () => { await send({ op: 'split', group_id: x.group_id }, () => history.back()); }); // 分けたら一覧へ戻る（popstate）
+}
+
 if (typeof window !== 'undefined') window.addEventListener('popstate', () => {
   if (person === null) return;
-  person = null; draw({}); window.scrollTo(0, mainScroll);
+  pnl = null; msg = ''; person = null; draw({}); window.scrollTo(0, mainScroll);
 });
 
 function start() { $('vLogin').hidden = true; loadAll(); }

@@ -1,5 +1,4 @@
 /* sw.js — 麻雀〜do the math〜 の PWA（件3・設計 tataki/sw_sekkei_v1.md v3.3）
- * 12-05 MEIBO v2.3 を本番から戻した（中身は 52d5379 と同じ・版を前と別にするための1行）
  * ============================================================================
  * ★VER と名簿は手で書かない★＝ node scripts/sw-assets.mjs --write が書く（tests/sw.test.mjs が引き直して突き合わせる）。
  * 芯＝★版を道に入れる（控えの中だけ）★：install で html の <script src> と <link rel="stylesheet" href> の名簿の道を
@@ -9,10 +8,10 @@
  * ★install は続きの置き場を作らない★（swupd_sadame v1.3.1 §1：WebKit は落ちた install だけが触った控えを中身ごと捨て、名前だけ残して以後の put を黙って捨てる＝11-27 測った）。
  * 入れ替え：install で skipWaiting しない。画面の［入れ替える］で SKIP_WAITING が来た時だけ（js/sw-reg.js）。
  */
-const VER = 'ab3e7116bde1';
+const VER = 'd5781ed02a8b';
 const ASSETS = /*ASSETS-BEGIN*/[
   ['/css/app.css', '82e16f8a0e06722365c084d040b73b9fff7c5785eddc4703fbad62324b3c8bc6'],
-  ['/css/gamen.css', '57cea9533a91a21b62307641022c1db5636515a60b331f1ecddbf1f72f2913f5'],
+  ['/css/gamen.css', 'e784b9eba7855350437baa72d6f6a48e72a4a2591f847c706081ed2f0d4dcd58'],
   ['/hayami.html', 'c7bc810ac6db0b854f1c390ed4eeaba37c95f4c4685d4ad8f50db8f36d598cc4'],
   ['/icons/apple-touch-icon.png', '21c5521d6542c0ba80efacadf3821ee9a56c499a008619075f75f6c6d9f56ff0'],
   ['/icons/icon-192.png', '5857277bafb6ddcbfa834336110ec15859121db6bc7371f4bab8021fc5b6dc6a'],
@@ -22,13 +21,14 @@ const ASSETS = /*ASSETS-BEGIN*/[
   ['/js/env-badge.js', '30640dd937852a701454d15305038370525bb5d836156d910e7691118fc736df'],
   ['/js/exally-login.js', '9aa48ed99bfee05807e56c0d3f50acfdf3ab9eced1c8dff2df89cd145e6ba6fa'],
   ['/js/fit-num.mjs', '88f70792cae3b8220667ac610300a743014202febc28f63e7cf2225a5a4d17b1'],
-  ['/js/gamen-core.mjs', '467ba133d32817b5c0e11ca2457a5295167f5d8847f890430ba5b5278ac7a2a0'],
-  ['/js/gamen-home.mjs', 'f25bb4e0812271145be8e38d168507603a272849c90b4f7c720a7abc4f4e62d7'],
+  ['/js/gamen-core.mjs', '838894e981ef755968727fdf9df799f8c84b518019b8b445e667b4de274134c2'],
+  ['/js/gamen-home.mjs', '79b4fc957d8d708b4ff41074c8e7a3ab58acb4479d202be1d217c066dbdc145c'],
   ['/js/gamen-league.mjs', 'ca2a95208bbbfa37d4985f648664a3804a62c104ae7450cc1583fc6852f865b6'],
-  ['/js/gamen-room.mjs', '58256c3cde7315bce63945c98ba66eae84de9cf664c203d376d823910fea884d'],
+  ['/js/gamen-namae.mjs', 'b38f04a2df356e2372a231cd00793b22de0eccff0013f1088027189937253335'],
+  ['/js/gamen-room.mjs', '7ba7bf721c674fc1e07d02d6a1f3b27326cccb14413112ff82422258489cd357'],
   ['/js/gamen-rules.mjs', 'ff53dd105a02dd99521fdef33f823d5355cf22ce97c61d3f44a5e2410bd8061c'],
-  ['/js/gamen-senseki.mjs', '198568d83cf58b83b0e839c2b05ae2598f9f80ac47b67295d2a0ac8b954d498e'],
-  ['/js/gamen-taikyoku.mjs', '22c59085ca8dc0040b9da4b31327ce31efcf428828b91452be3b176b80ae912b'],
+  ['/js/gamen-senseki.mjs', 'fcfab3fd0d195f8f76c1727f2fb3e32f2aff57eae878e33859f16da8f6806288'],
+  ['/js/gamen-taikyoku.mjs', '94061c92001abd30887f908ff210dcb6d77c32e18215b55d90829a4cbbd1e959'],
   ['/js/hayami.js', '167581be01dd85d035811d003ec14c8a3de274faf10b943d773c9c6db95ddeae'],
   ['/js/heya-modosu.mjs', 'b20a4fee6d28a8c9c7a2987c982658a29efdb8a20e6a5833e590eb95e4d7e283'],
   ['/js/kenban.mjs', 'df802b3e695f61f422fb3c3cef80024f9250224bffe02b6a707468f4618a5868'],
@@ -43,8 +43,9 @@ const ASSETS = /*ASSETS-BEGIN*/[
   ['/lib/kamicha.mjs', '81b97b12e8de435e524750263a5300b3090e543eff3d0477cd86babf9933b1c8'],
   ['/lib/league-rank.mjs', 'b581d6419d0e47096699ebd290a156aa2d027fb94eff5d0b420e899833401e57'],
   ['/lib/league-round.mjs', 'af5b84f663c2900ba0dab2a859918fdbeee5fe196b4c122a23e57154361b129d'],
-  ['/lib/meibo.mjs', 'b7100c5ee8b3b885a0175705a44754b9814ea1f62a465e7d7fb8950323272369'],
-  ['/lib/my-stats.mjs', 'b4d6b4e87f57f20b1325071de2e710376da035ba39dd741408d0d99556d768f5'],
+  ['/lib/meibo.mjs', 'd10d01e158cfc990e97d07627b96cab7c55913578f4c205f386891f747acc783'],
+  ['/lib/my-stats.mjs', 'e0d1478c4848a7131265c917a4ecbbf3c864ada07efa8ee096b9794647df043c'],
+  ['/lib/name-group.mjs', '6d61f6139b654c811abf4c77efad6b8d93e85cf7a15c5f82c75febf593364afc'],
   ['/lib/name-hist.mjs', 'e54a1705339aba9cb6bd18021a3a5872ff228a35e7154c5dfe0a89dec2e29989'],
   ['/lib/name-key.mjs', '1e5f1c335584fc1b346706ffabc1a446a72496d9834600f4585dcb702f426b43'],
   ['/lib/needs-order.mjs', 'ce391d9728b7d0b7697b40a83452f23395c12277997351ca4396166d95e5f2e2'],
@@ -52,7 +53,7 @@ const ASSETS = /*ASSETS-BEGIN*/[
   ['/lib/players-label.mjs', '87a7305f8e48aed623ac23ccca49de55c9f1be3a49bcff8f8b16626d7662a554'],
   ['/lib/read-pool.mjs', '4e21759eda65ab84afb6f7315c8766cdbd7c2f4f4d198f126b88efe05a93e826'],
   ['/lib/revert.mjs', '1834aa91d22aa9c4b2a299105ba18c9938986169007f449b6e0c9025b0354dd6'],
-  ['/lib/room-state.mjs', '23892558c1ae6d636c16dc2709660bbcaff5c3dc55d49b75c4dcce6daf71a5c7'],
+  ['/lib/room-state.mjs', '24aa81af3f58760077378e35b68843f0a3dae4c681a11c831b998c87c78beee7'],
   ['/lib/rules.mjs', '637c30d72677bf957c2a320802163a1a674c55b24d4db5118ae4f1947dcfdb88'],
   ['/lib/safe-int.mjs', 'c3d97c57acb9e2308a2e0e827a715a18b39659985877044b8c5b8d4379fb6b83'],
   ['/lib/score-table.mjs', 'ebde7f0da8aa0905d774caeef696b46e1c2c6832f8674cf2c3fbb38a73644dd0'],
@@ -60,11 +61,12 @@ const ASSETS = /*ASSETS-BEGIN*/[
   ['/lib/seisan.mjs', 'ac609fc99604e74543278c4b327f3dc13e1efb2ad340768f24e3954890c573bb'],
   ['/lib/shanten.mjs', 'c996f78b984a5b40c966f53bb9ae2c33e6e5ec9d5de9e07c568a31ebcce10512'],
   ['/lib/tiles.mjs', 'e2bd47542544f03e5a57d71cb09627dd995ca3b011f602fbdf108c1f6993abc5'],
+  ['/lib/tsunagi.mjs', '44327c86b73da2601064689ca757316d6dc9a53056c2068838c3ba57147bd762'],
   ['/lib/url-token.mjs', 'ee07da319cfea8a33cd1d2b049a60232fd1eaa63eaa5f7789f658931c17bb04c'],
   ['/machi.html', 'e90ddcde5e14ffd8830168be90dd8e021a431dd7580c040fd6b2e3a46c9da54e'],
   ['/manifest.json', '5d695eeb2f751e68f43ffd19adfec9144eccf4466f69dd9f86a48c4e00508afa'],
-  ['/senseki.html', '65099ba89490f306c334175d20e80bb2367f5def43ae2dcff52b7322d9977963'],
-  ['/taikyoku.html', '911bcec4929bffd734f2834a7567524ee86e39d9fe8600d2b2b3d153256b359a'],
+  ['/senseki.html', '7c3984756d59af8e1ae2303151da03fee4209d2fbb9a94b98f16a251ea27cc39'],
+  ['/taikyoku.html', 'cf39f7cb49e9d0b9430127c0948439009c56107a08cceec5f00e2ad0161dda3b'],
   ['/tensu.html', '9ecd17a292b5d4619c8cee2aca9039db40fe244189b60d3ce0ef9001c11a0f0c'],
   ['/vendor/qrcode-generator.js', '79ec86f82856005b1c887905cfccfcfbec3821ca61c7fd5a952faa5f778f791c'],
   ['/vendor/supabase-2.112.4.js', 'f8ce7fab799af1916019cbd0b485b39bb80dbdbc6dc062909a751c9e5198e04c'],
@@ -288,7 +290,7 @@ async function fromCache(ver, p) {
 async function onNavigate(e, url) {
   let p = url.pathname;
   if (p === '/') p = '/index.html';
-  else if (TOKEN_RE.test(p)) p = '/taikyoku.html';
+  else if (TOKEN_RE.test(p) || p === '/r/' || p === '/r') p = '/taikyoku.html'; // ID-TSUNAGU §3：名前ごとの招待＝/r/#i=<token>（ハッシュは道に来ない）
   const done = await isDone(C);
   if (!done) { startRefill(e); return fetch(e.request); }          // 控えが使えない＝この画面は全部ネット（素の html）
   if (PATHS.has(p) && p.endsWith('.html')) {

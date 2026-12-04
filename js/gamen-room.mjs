@@ -42,6 +42,7 @@ import { nextSeats, baseSeats, rounds, hanPos, newPos, hasKai, curKai } from '..
 import { meiboErr, nameCheck, memberOp, memberUse, offText, pressOp } from '../lib/meibo.mjs'; // 8b A25r（a25r_sadame v2.1）：対局の画面の［名簿を直す］＝リーグの名簿と同じ部品
 import { esc, uuid, sb, patchRoom, forgetRoom, rpc, rpcRaw, errText, myRooms, ROOM_DEFAULT, namesRead, namesAdd, namesRename, namesDrop } from './gamen-core.mjs'; // 2b：mj_read・mj_write は rpcRaw（ログインの誤りなら鍵を1回引き直す・電波は送り直しの道）
 import { mountRules, ruleKeyErr } from './gamen-rules.mjs';
+import { linkView } from '../lib/tsunagi.mjs'; // ID-TSUNAGU §2b：つないだ1行・ask（12-05 司さん「ごちゃごちゃ」＝名簿の［招待］［つながりを外す］は画面から外した）
 import { revertPlan } from '../lib/revert.mjs'; // K-2（k2scr_sadame v3.1 §2）：履歴の1組を逆向きの普通の op にする（押した時の写しで作り直す）
 import { pickStart } from './rules-memory.mjs'; // A20 §1-7：途中で人数を押した時の覚え（A14 mj_my_rules・gamen-taikyoku と同じ取り込み）
 import { rulesOk } from '../lib/rules.mjs';
@@ -777,6 +778,8 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   const nameOf = (mid) => (st.members.find((m) => m.member_id === mid) || {}).name || '?';
   const actOf = (mid) => st.members.some((m) => m.member_id === mid && m.active); // 8b §1-7：hanchan_start は active の人だけ通す（schema.sql mj_w_people）
   const actKey = () => st.members.map((m) => [m.member_id, m.name, m.active, m.me, m.taken, m.left].join(':')).join('|'); // 8b：名簿の行（名・消した・つながり）が替わったか
+  /* ID-TSUNAGU の状態（描く前に在る＝下の tg の関数が使う） */
+  const tg = { ask: null, msg: null, busy: false }; // 12-05 司さん「いっかい繋いだならそれでええ」＝つないだ1行［違う］は出さない
   let mb = null; // 8b §1-1：［名簿を直す］の開き { open, ed:{mid,kind,msg,busy,p,val}, mm:null|{err}|{room,sts}, seq }
   const rateText = (rate) => (rate === null || rate === undefined ? 'レートなし' : '1pt＝' + rate.toLocaleString('ja-JP'));
   const liveTag = () => {
@@ -828,6 +831,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
         '<button class="btn btn-main" id="rNdSend">名前を変えて送る</button><button class="btn btn-line" id="rNdDrop">捨てる（' + nm + 'さんの点は入りません）</button></div>';
       else h += '<p class="r-check bad" id="rNameDup" data-wait="1">' + t1 + '前の点を送ってから選べます</p>';
     }
+    h += tgBandHtml(); // ID-TSUNAGU §2b：つないだ1行・ask（部屋の頁だけ・見るだけは出さない）
     if (gateNote) h += '<div class="r-red" id="rGateNote"><b>' + esc(gateNote) + '</b></div>';
     if (ruleNote && page === 'room') h += '<div class="r-red" id="rRuleNote"><b>' + esc(ruleNote) + '</b></div>';
     if (takuNote && page === 'room') h += '<div class="r-red" id="rTakuNote"><b>' + esc(takuNote) + '</b></div>';
@@ -872,6 +876,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (q('#rNdDrop')) q('#rNdDrop').onclick = () => { if (ndAt() !== 0 || heldInfo(outbox)) return; ndDraft = null; ndErr = null; dropAllAsk = false; outbox = dropHead(outbox); keep(OUTR, outbox); since = null; rerender(); sync(); }; // 外すのは印の組（＝先頭）だけ
     if (q('#rResend')) q('#rResend').onclick = () => { dropAllAsk = false; outbox = unholdBusy(outbox); keep(OUTR, outbox); retryN = 0; rerender(); sendOutbox(); };
     if (q('#rRelogin')) q('#rRelogin').onclick = () => relogin(() => { if (dead) return; stopped = null; loginErr = null; rerender(); kick(); sync(); });
+    tgWire();
   }
 
   function render() {
@@ -1982,12 +1987,12 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       const mid = esc(m.member_id);
       h += '<div class="r-mbrow" data-mb="' + mid + '"><span class="row-name">' + esc(m.name) + '</span><span class="lg-btns">';
       if (m.left !== true) h += '<button class="btn-s" data-mbrn="' + mid + '">名前を直す</button>';
-      h += '<button class="btn-s" data-mboff="' + mid + '">' + (mbTie(m) ? 'つながりを外して消す' : '消す') + '</button>';
+      h += '<button class="btn-s" data-mboff="' + mid + '">消す</button>'; // 12-05 司さん：行は［名前を直す］［消す］だけ（つながった名の［消す］は外して消す＝mbTie）
       h += '</span></div>';
       if (ed && ed.mid === m.member_id && ed.kind === 'rename') h += '<div class="r-mbed" data-ed="rename"><input class="h-in" id="mbIn" maxlength="20" autocomplete="off" value="' + esc(ed.val != null ? ed.val : m.name) + '" aria-label="新しい名前"><span class="lg-btns"><button class="btn-s" id="mbRnOk"' + (busy ? ' disabled' : '') + '>保存</button><button class="btn-s" data-mbno>やめる</button></span></div>';
       if (ed && ed.mid === m.member_id && ed.kind === 'off') {
         const ok = !!(mb.mm && mb.mm.room);
-        h += '<div class="r-mbed" data-ed="off"><span id="mbOffT">' + (ok ? esc(mbOffText(m)) : mb.mm && mb.mm.err ? '' : '点を読んでいます…') + '</span><span class="lg-btns"><button class="btn-s" id="mbOffOk"' + (ok && !busy ? '' : ' disabled') + '>' + (mbTie(m) ? 'つながりを外して消す' : '消す') + '</button><button class="btn-s" data-mbno>やめる</button></span></div>';
+        h += '<div class="r-mbed" data-ed="off"><span id="mbOffT">' + (ok ? esc(mbOffText(m)) : mb.mm && mb.mm.err ? '' : '点を読んでいます…') + '</span><span class="lg-btns"><button class="btn-s" id="mbOffOk"' + (ok && !busy ? '' : ' disabled') + '>消す</button><button class="btn-s" data-mbno>やめる</button></span></div>';
       }
       h += msg(m);
     }
@@ -2056,7 +2061,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (s.kind === 'reload') { goneStop(); return; }
     if (s.kind === 'closed') { roomInfo({ closed: true }); render(); return; }
     if (s.kind === 'retry') return say('送れませんでした。電波を確かめてもう一度押してください。');
-    if (s.err === 'tsunagi') { sync(); return say('この人は今アカウントにつながりました。読み直すと［つながりを外して消す］になります。'); } // §1-8 止めA
+    if (s.err === 'tsunagi') { sync(); return say('この人は今アカウントにつながりました。もう一度［消す］を押してください。'); } // §1-8 止めA
     if (['dup', 'left', 'mj_role'].includes(s.err)) sync();
     return say(meiboErr({ err: s.err }) || errText({ err: s.err, what: s.what, at: s.at }, 'write'));
   }
@@ -2064,6 +2069,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const q = (s) => el.querySelector(s), all = (s) => el.querySelectorAll(s);
     if (q('#mbGo')) q('#mbGo').onclick = () => { mb = mb && mb.open ? null : { open: true, ed: null, mm: null }; meDraw(); };
     if (!mb || !mb.open) return;
+    tgWire();
     for (const b of all('[data-hdel]')) b.onclick = () => { namesDrop(uid, b.dataset.hdel); meDraw(); }; // A33 §1-2
     if (q('#mbLoad')) q('#mbLoad').onclick = () => { mbLoad(); meDraw(); };
     for (const b of all('[data-mbrn]')) b.onclick = () => { mb.ed = { mid: b.dataset.mbrn, kind: 'rename' }; meDraw(); const i = q('#mbIn'); if (i) i.focus(); };
@@ -2084,6 +2090,51 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       if (!m || !(mb.mm && mb.mm.room)) return;
       mbSend(mid, 'off', (mbTie(m) ? [{ op: 'member_unlink', member_id: mid }] : []).concat([memberOp.off(mid)])); // §1-8：unlink が先（user_id が空になって tsunagi の門を通る）
     };
+  }
+  /* ── ID-TSUNAGU（id_tsunagu_sadame v4.1 §2b・§3・§4）──
+   * 開いた時に1回 mj_link_me（入室とは別＝失敗しても部屋は開く・見るだけは呼ばない）。linked＝黙ってつなぐ（12-05 司さん：1行［違う］は出さない）・ask＝「この中にあなたはいますか？」名＋［いない］。
+   * 名簿の［招待］［つながりを外す］は 12-05 司さん「ごちゃごちゃ・対局の名簿から招待を出すな」で画面から外した（12-05 司さんの答え＝招待は部屋の URL を［URL を送る］だけ・倉庫の member_invite・/r/#i= の入る道は残す）。
+   * ★他の人のアドレス・user_id は出さない★（名と印 me/taken だけ）。 */
+  function tgTake(res, again) {
+    const v = linkView(res);
+    tg.ask = v && v.kind === 'ask' ? v : null;
+    tg.msg = v && v.kind === 'ask' && v.taken && again ? '先に他の人がつながりました' : null;
+  }
+  async function tgOpen() {
+    if (VIEW || dead) return;
+    let r;
+    try { r = await rpc('mj_link_me', { p_room: rid, p_member: null, p_none: false }); } catch { return; }
+    if (dead || !r || r.ok !== true) return; // 読めない・門＝何も出さない（入室は済んでいる）
+    tgTake(r, false);
+    if (r.r === 'linked') { since = null; sync(); }
+    rerender();
+  }
+  async function tgPick(mid) {
+    if (tg.busy || dead) return;
+    tg.busy = true; rerender();
+    let r;
+    try { r = await rpc('mj_link_me', mid ? { p_room: rid, p_member: mid, p_none: false } : { p_room: rid, p_member: null, p_none: true }); } catch { r = { ok: false, err: 'net' }; }
+    tg.busy = false;
+    if (dead) return;
+    if (r && r.ok === true) { tgTake(r, true); if (!mid && r.r === 'none') tg.ask = null; since = null; sync(); }
+    else tg.msg = errText(r || { err: 'net' }, 'write');
+    rerender();
+  }
+  function tgBandHtml() {
+    if (VIEW || page !== 'room') return '';
+    let h = '';
+    if (tg.ask && !room.closed) {
+      h += '<div class="r-white r-tg" id="rAsk"><span>この中にあなたはいますか？</span><div class="r-cand" id="rAskList">'
+        + tg.ask.names.map((m) => '<button data-ask="' + esc(m.member_id) + '"' + (tg.busy ? ' disabled' : '') + '><span>' + esc(m.name) + '</span></button>').join('')
+        + '<button id="rAskNone"' + (tg.busy ? ' disabled' : '') + '><span>いない</span></button></div></div>';
+    }
+    if (tg.msg) h += '<p class="err" id="rAskMsg">' + esc(tg.msg) + '</p>';
+    return h;
+  }
+  function tgWire() {
+    const q = (s) => el.querySelector(s), all = (s) => el.querySelectorAll(s);
+    for (const b of all('[data-ask]')) b.onclick = () => tgPick(b.dataset.ask);
+    if (q('#rAskNone')) q('#rAskNone').onclick = () => tgPick(null);
   }
   function mePick(mid) {
     const x = st.members.find((m) => m.member_id === mid && m.active);
@@ -2946,5 +2997,6 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   render();
   if (!sync() && firstWait && offline()) firstDone('offline'); // 開いた時（読み終えたら並びを送る）・4i：電波なしで開いた＝待たない
   // D2 §3：リーグの対局は開いた時に日を決める（L＝開いている日か今日で session_add・L でない入＝開いている日を読むだけ）
+  tgOpen(); // ID-TSUNAGU §2b：開いた時に1回（入室とは別・失敗しても開く）
   if (LG && !table && !shut() && !stopped) needTable(() => render()); // 5v：見るだけは開いた時に日を作らない
 }

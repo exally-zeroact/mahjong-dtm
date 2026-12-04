@@ -477,8 +477,10 @@ async function run(br, port) {
       const A = await device('E1A', 'u1', seedOf('u1', [rowOf('e1', 'u1', 9)]));
       await openR(A.pg, 'e1'); await roomReady(A.pg);
       ok('E1 #rEnd が在って押せる', (await has(A.pg, '#rEnd')) && !(await A.pg.$eval('#rEnd', (b) => b.disabled)));
-      await A.pg.click('#rEnd'); await waitHome(A.pg);
-      ok('E1 入っていない物 0＝そのまま締めて（settle_snap 1回）ホームへ（精算の頁の［対局終了］と同じ道）', atHome(A.pg) && snapW('E1A').length === 1, [A.pg.url(), snapW('E1A').length, await txt(A.pg, 'main')]);
+      await A.pg.click('#rEnd'); await A.pg.waitForSelector('#sHome', { timeout: 10000 }).catch(() => {});
+      ok('E1 入っていない物 0＝そのまま締めて（settle_snap 1回）結果の画面に残る（12-04 ホームへ飛ばない・［対局を続ける］［ホームへ戻る］）', !atHome(A.pg) && snapW('E1A').length === 1 && (await has(A.pg, '#sCont')) && (await has(A.pg, '#sHome')), [A.pg.url(), snapW('E1A').length, await txt(A.pg, 'main')]);
+      await A.pg.click('#sHome'); await waitHome(A.pg);
+      ok('E1［ホームへ戻る］でホームへ', atHome(A.pg), A.pg.url());
     });
     const unloadedSeed = (rid) => { const o = seedOf('u1', [rowOf(rid, 'u1', 9)]); o[KEY('u1', rid)] = { ...clone(DB.get(rid).st), loaded: [] }; return o; };
     await step('E3', async () => {
@@ -487,10 +489,10 @@ async function run(br, port) {
       const A = await device('E3A', 'u1', unloadedSeed('e3'));
       await openR(A.pg, 'e3'); await roomReady(A.pg);
       await A.pg.click('#rEnd'); await A.pg.waitForSelector('#sLoading');
-      await A.pg.click('#barBack'); await A.pg.waitForSelector('#rSeisan');
+      await A.pg.click('#barBack'); await A.pg.waitForSelector('#rEnd');
       ctl('E3A').readHold = null; go(); await sleep(1200);
-      await A.pg.click('#rSeisan'); await A.pg.waitForSelector('#sClose'); await sleep(800);
-      ok('E3 ［対局終了］→読み込み中→戻る→［精算を見る］＝締めない（settle_snap 0・精算の頁に残る）', snapW('E3A').length === 0 && !atHome(A.pg) && (await has(A.pg, '#sClose')), [snapW('E3A').length, A.pg.url()]);
+      await sleep(800); // 12-04：卓の頁の［精算を見る］は無い＝［対局終了］で精算（結果）の頁へ
+      ok('E3 ［対局終了］→読み込み中→戻る＝締めない（settle_snap 0・卓の頁に残り［対局終了］が在る）', snapW('E3A').length === 0 && !atHome(A.pg) && (await has(A.pg, '#rEnd')), [snapW('E3A').length, A.pg.url()]);
     });
     await step('E4', async () => {
       mkRoom('e4');
@@ -600,10 +602,9 @@ const MUT = [
   { file: GR, from: "close + delHtml() + leaveHtml(); // F7", to: "close + leaveHtml(); // 壊し", name: 'ルールの頁に箱を出さない', only: 'D1,D8,D14' },
   { file: GR, from: "    el.innerHTML = h;\n    fitNums(el, ", to: "    h += delHtml();\n    el.innerHTML = h;\n    fitNums(el, ", name: '部屋の頁にも箱を出す（A6 の形）', only: 'D1,D6' },
   { file: GR, from: "h += '<button class=\"btn btn-main\" id=\"rEnd\"'", to: "h += '<button class=\"btn btn-main\" id=\"rEndX\"'", name: '部屋の頁に［対局終了］を出さない', only: 'D1,E1' },
-  { file: GR, from: "if (table && !shut() && !st.settles.some((x) => x.session_id === sid)) {", to: "if (table && !st.settles.some((x) => x.session_id === sid)) {", name: '終えた部屋にも［対局終了］を出す', only: 'D14' },
+  { file: GR, from: "const endN = !!(table && !shut() && !lgEndSid(sid) && v.windows.length);", to: "const endN = !!(table && !lgEndSid(sid) && v.windows.length);", also: ["    if (table && !shut()) {", "    if (table) {"], name: '終えた部屋にも［対局終了］を出す', only: 'D14' },
   { file: GR, from: "closeErr = null; endAsk = true; render(); };", to: "closeErr = null; render(); };", name: '［対局終了］が精算を開くだけで締めない', only: 'E1' },
   { file: GR, from: "const ask = endAsk; endAsk = false; // A27", to: "const ask = endAsk; // A27", name: '精算の頁の頭で印を下ろさない（止め1 の前の形）', only: 'E4' },
-  { file: GR, from: "const ask = endAsk; endAsk = false; // A27", to: "const ask = endAsk; // A27", also: [["picking.seats.slice()); tKai = null; takuMenu = null; takuDel = null; endAsk = false; ", "picking.seats.slice()); tKai = null; takuMenu = null; takuDel = null; "], ["    if (page !== 'seisan') endAsk = false;", "    //"]], name: '印を一度も下ろさない', only: 'E3' },
   { file: GR, from: "入っていた人も誰も開けなくなります。消した部屋は戻せません。", to: "入っていた人も誰も開けなくなります。7日の間は、ホームの［対局］（部屋を作る・入る）の一番下から戻せます。", name: '2段目の字が古い（A28 の前＝7日の間は戻せます）', only: 'D1' },
   { file: TK, from: "そのまま入れる</p>\n  </div>\n</section>", to: "そのまま入れる</p>\n  </div>\n  <div id=\"tModosu\" class=\"h-dels\"><div class=\"h-del\"><button class=\"btn btn-line\" type=\"button\" data-undo=\"x\">元に戻す</button></div></div>\n</section>", name: '対局の頁に戻す所が残る（A28 §3 の前）', only: 'D1,D7' },
   // A6（そのまま）

@@ -1,4 +1,5 @@
 /* sw.js — 麻雀〜do the math〜 の PWA（件3・設計 tataki/sw_sekkei_v1.md v3.3）
+ * 12-05 MEIBO v2.3 を本番から戻した（中身は 52d5379 と同じ・版を前と別にするための1行）
  * ============================================================================
  * ★VER と名簿は手で書かない★＝ node scripts/sw-assets.mjs --write が書く（tests/sw.test.mjs が引き直して突き合わせる）。
  * 芯＝★版を道に入れる（控えの中だけ）★：install で html の <script src> と <link rel="stylesheet" href> の名簿の道を
@@ -8,7 +9,7 @@
  * ★install は続きの置き場を作らない★（swupd_sadame v1.3.1 §1：WebKit は落ちた install だけが触った控えを中身ごと捨て、名前だけ残して以後の put を黙って捨てる＝11-27 測った）。
  * 入れ替え：install で skipWaiting しない。画面の［入れ替える］で SKIP_WAITING が来た時だけ（js/sw-reg.js）。
  */
-const VER = '9db3c8f7a3d6';
+const VER = 'ab3e7116bde1';
 const ASSETS = /*ASSETS-BEGIN*/[
   ['/css/app.css', '82e16f8a0e06722365c084d040b73b9fff7c5785eddc4703fbad62324b3c8bc6'],
   ['/css/gamen.css', '57cea9533a91a21b62307641022c1db5636515a60b331f1ecddbf1f72f2913f5'],

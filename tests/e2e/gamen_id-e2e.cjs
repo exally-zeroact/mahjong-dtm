@@ -40,7 +40,7 @@ let LIB = null, RULES = null;
 const DB = new Map();   // rid → { kind, name, closed, read_ver, channel_key, st, results, roles, owner, links: {mid: uid} }
 const LOG = [];
 const CTL = {};         // dev → { name: null|字（mj_my_name の読み）, linked: [..]（名を決めた返し）, link: [返し…]（mj_link_me の並び）, join: 返し（mj_room_join）, nameDelay: ms }
-const ctl = (dev) => (CTL[dev] = CTL[dev] || { name: '名あり', linked: [], link: [], join: null, nameDelay: 0 });
+const ctl = (dev) => (CTL[dev] = CTL[dev] || { name: '名あり', linked: [], link: [], join: null, nameDelay: 0, linkDelay: 0 });
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const NOW = () => new Date().toISOString();
 const sleep = (ms) => new Promise((s) => setTimeout(s, ms));
@@ -64,6 +64,7 @@ function mjRead(uid, a) {
   const o = clone(R.st); delete o.rules; delete o.needs_upload;
   o.members = o.members.map((m) => { const u = R.links[m.member_id]; return u === uid ? { ...m, me: true } : u ? { ...m, taken: true } : m; });
   const room = { kind: R.kind, name: R.name, role: roleOf(R, uid), owner: roleOf(R, uid) === 'owner', closed: R.closed, rules: RULES, channel_key: R.channel_key };
+  if (a.p_what === 'league') return { ok: true, read_ver: R.read_ver, room, st: o, days: [], league: { league_id: args.league_id, name: 'リーグ', date_from: TODAY, date_to: TODAY, rank_by: 'pt', min_games: 0, players_main: 4, rules: RULES, rules_alt: null, version: 1, voided: false, l: false } }; // view=1（見るだけ）を開くための最小の形
   return { ok: true, read_ver: R.read_ver, room, st: o, leagues: [] };
 }
 function mjWrite(uid, a) {
@@ -75,6 +76,8 @@ function mjWrite(uid, a) {
   const results = [];
   for (const op of ops) {
     if (op.op === 'member_unlink') { const cur = R.links[op.member_id]; if (cur && cur !== uid && !kan) return { ok: false, err: 'mj_role', need: 'kan' }; delete R.links[op.member_id]; results.push({}); continue; }
+    if (op.op === 'member_add') { R.st = LIB.applyOps(R.st, [op], { roomRules: RULES, now: NOW(), role: 'kan' }).state; results.push({}); continue; }
+    if (op.op === 'member_link') { if (R.links[op.member_id] && R.links[op.member_id] !== uid) return { ok: false, err: 'taken', i: 0, member_id: op.member_id }; R.links[op.member_id] = uid; results.push({}); continue; }
     if (op.op === 'member_invite') { if (!kan) return { ok: false, err: 'mj_role', need: 'kan' }; if (R.links[op.member_id]) return { ok: false, err: 'taken', i: 0, member_id: op.member_id }; results.push({ i: 0, invite: true, token: TOK }); continue; }
     return { ok: false, err: 'stub', op: op.op };
   }
@@ -94,7 +97,7 @@ const srv = http.createServer(async (q, r) => {
       if (c.nameDelay) await sleep(c.nameDelay);
       c.name = args.p_name; send({ ok: true, name: args.p_name, linked: c.linked }); return;
     }
-    if (fn === 'mj_link_me') { const x = c.link.length ? c.link.shift() : { ok: true, r: 'none' }; if (x.r === 'linked' && DB.get(args.p_room)) { DB.get(args.p_room).links[x.member_id] = uid; DB.get(args.p_room).read_ver++; } send(x); return; }
+    if (fn === 'mj_link_me') { if (c.linkDelay) await sleep(c.linkDelay); const x = c.link.length ? c.link.shift() : { ok: true, r: 'none' }; if (x.r === 'linked' && DB.get(args.p_room)) { DB.get(args.p_room).links[x.member_id] = uid; DB.get(args.p_room).read_ver++; } send(x); return; }
     if (fn === 'mj_room_join') { send(c.join || { ok: false, err: 'invite_gone' }); return; }
     if (fn === 'mj_read') { send(mjRead(uid, args)); return; }
     if (fn === 'mj_write') { e.res = mjWrite(uid, args); send(e.res); return; }
@@ -113,8 +116,10 @@ const srv = http.createServer(async (q, r) => {
   if (ext === '.png') { r.writeHead(200, { 'content-type': MT[ext] }); r.end(fs.readFileSync(f)); return; }
   let b = fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
   if (mutate && mutate.file && f.replace(/\\/g, '/').endsWith(mutate.file)) {
-    if (!b.includes(mutate.from)) { console.log('✗ 壊しの字が無い ' + mutate.from); process.exit(2); }
-    b = b.replace(mutate.from, mutate.to);
+    for (const x of [mutate, ...(mutate.also || [])]) { // also＝同じ紙の2か所目（帯の shut() の守りが2重の所）
+      if (!b.includes(x.from)) { console.log('✗ 壊しの字が無い ' + x.from); process.exit(2); }
+      b = b.replace(x.from, () => x.to);
+    }
   }
   r.writeHead(200, { 'content-type': MT[ext] || 'text/plain' }); r.end(b);
 });
@@ -124,10 +129,10 @@ async function run(br, port) {
   const ok = (name, c, info) => { if (c) pass++; else { fail++; bad.push(name + (info !== undefined ? '  ' + JSON.stringify(info).slice(0, 300) : '')); } };
   DB.clear(); LOG.length = 0; for (const k of Object.keys(CTL)) delete CTL[k];
   const ctxs = [];
-  const device = async (dev, uid, rid, url) => {
+  const device = async (dev, uid, rid, url, { seedOpen = false } = {}) => {
     const ctx = await br.newContext({ viewport: { width: 390, height: 844 } }); ctxs.push(ctx);
     const R = rid ? DB.get(rid) : null, role = R ? roleOf(R, uid) : null;
-    const seedLs = R ? { ['mj-rooms:' + uid]: [{ room_id: rid, kind: 'shared', name: '会' + rid, role: role === 'owner' ? 'kan' : role, owner: role === 'owner', rules: RULES, channel_key: 'ch-' + rid, at: 1, ...(R.closed ? { closed: true } : {}) }] } : {};
+    const seedLs = R ? { ['mj-rooms:' + uid]: [{ room_id: rid, kind: 'shared', name: '会' + rid, role: role === 'owner' ? 'kan' : role, owner: role === 'owner', rules: RULES, channel_key: 'ch-' + rid, at: 1, ...(R.closed && !seedOpen ? { closed: true } : {}) }] } : {}; // seedOpen＝控えは closed:false のまま（古い URL で開いた・S1）
     await ctx.addInitScript(([dev, uid, s]) => {
       window.__dev = dev; window.__uid = uid;
       if (!localStorage.getItem('__seeded')) { for (const [k, v] of Object.entries(s)) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); localStorage.setItem('__seeded', '1'); }
@@ -153,9 +158,9 @@ async function run(br, port) {
       const A = await device('I1', 'u2', 'r1');
       ctl('I1').name = null; ctl('I1').nameDelay = 400;
       await open(A.pg, '#nmGate');
-      ok('I1 名が無い＝名前の画面（題と欄と［決める］だけ）・部屋は出ない', (await txt(A.pg, '#nmTitle')) === 'あなたの名前' && (await has(A.pg, '#nmIn')) && (await txt(A.pg, '#nmGo')) === '決める' && !(await has(A.pg, '#rAdd')) && !(await has(A.pg, '#nmGate .r-hint, #nmGate .setsumei')));
+      ok('I1 名が無い＝名前の画面（題と欄と［登録］だけ）・部屋は出ない', (await txt(A.pg, '#nmTitle')) === 'あなたの名前' && (await has(A.pg, '#nmIn')) && (await txt(A.pg, '#nmGo')) === '登録' && !(await has(A.pg, '#rAdd')) && !(await has(A.pg, '#nmGate .r-hint, #nmGate .setsumei')));
       const b = await box(A.pg, '#nmGo'), bi = await box(A.pg, '#nmIn');
-      ok('I1 ［決める］と欄＝16px・高さ44', b && b.h === 44 && b.f === '16px' && bi && bi.h === 44 && bi.f === '16px', [b, bi]);
+      ok('I1 ［登録］と欄＝16px・高さ44', b && b.h === 44 && b.f === '16px' && bi && bi.h === 44 && bi.f === '16px', [b, bi]);
       await A.pg.click('#nmGo');
       ok('I1 空で押す＝字「名前は1〜20字です」・倉庫へ書かない', (await txt(A.pg, '#nmErr')) === '名前は1〜20字です' && !calls('I1', 'mj_my_name').some((x) => x.args.p_name !== null));
       await A.pg.keyboard.press('Escape'); await sleep(200);
@@ -202,20 +207,109 @@ async function run(br, port) {
       ok('I4 つないでも1行と［違う］を出さない', !(await has(A.pg, '#rLinked, #rLinkNo, #rAsk')) && !(await A.pg.evaluate(() => /つなぎました/.test(document.body.innerText))));
       ok('I4 書き込みをしない', calls('I4', 'mj_write').length === 0);
     });
-    // I5 ask（§2b）：一覧から名を選ぶ（p_member）・taken＝「先に他の人がつながりました」で出し直す・［いない］＝p_none・一覧が消える
+    // I5 (a) ask（§2-2）：名を押す→「「○○」はあなたですか？」［はい］［戻る］・［戻る］は送らない・［はい］で p_member を1回・taken＝出し直し
     await step('I5', async () => {
       mkRoom('r5');
       const A = await device('I5', 'u2', 'r5');
       const names = [{ member_id: 'm2', name: '鈴木' }, { member_id: 'm3', name: '佐藤' }];
-      ctl('I5').link = [{ ok: true, r: 'ask', names }, { ok: true, r: 'taken', names: [names[1]] }, { ok: true, r: 'none' }];
+      ctl('I5').link = [{ ok: true, r: 'ask', names }, { ok: true, r: 'taken', names: [names[1]] }];
       await open(A.pg, '#rAsk');
-      ok('I5 ask＝「この中にあなたはいますか？」名＋［いない］', (await txt(A.pg, '#rAsk > span')) === 'この中にあなたはいますか？' && J(await A.pg.$$eval('#rAskList [data-ask]', (b) => b.map((x) => x.textContent))) === J(['鈴木', '佐藤']) && (await txt(A.pg, '#rAskNone')) === 'いない');
+      ok('I5 ask＝「この中にあなたはいますか？」名＋最初から欄と［登録］（12-05［いない］は除けた）', (await txt(A.pg, '#rAsk > span')) === 'この中にあなたはいますか？' && J(await A.pg.$$eval('#rAskList [data-ask]', (b) => b.map((x) => x.textContent))) === J(['鈴木', '佐藤']) && !(await has(A.pg, '#rAskNone')) && (await has(A.pg, '#rAskName')) && (await txt(A.pg, '#rAskAdd')) === '登録');
+      { const g = await A.pg.evaluate(() => { const L0 = document.getElementById('rAskList').getBoundingClientRect(), bs = [...document.querySelectorAll('#rAskList [data-ask]')].map((x) => x.getBoundingClientRect()); return [Math.round(bs[0].left - L0.left), Math.round(L0.right - bs[bs.length - 1].right)]; }); ok('I5 名の行の左右の余白が揃う（12-05 司さん 赤丸）', Math.abs(g[0] - g[1]) <= 1, g); }
       await A.pg.click('[data-ask="m2"]');
+      await A.pg.waitForSelector('#rAskYes');
+      ok('I5 名を押す＝「「鈴木」はあなたですか？」［はい］［戻る］・まだ送らない', (await txt(A.pg, '#rAskQ')) === '「鈴木」はあなたですか？' && (await txt(A.pg, '#rAskYes')) === 'はい' && (await txt(A.pg, '#rAskBack')) === '戻る' && calls('I5', 'mj_link_me').length === 1);
+      const row = (s) => A.pg.$$eval(s, (b) => b.map((x) => Math.round(x.getBoundingClientRect().top)));
+      { const t = await row('#rAskYes, #rAskBack'); ok('I5 ［はい］［戻る］は横並び（12-05 司さん「縦で高さ取りすぎ」）', t.length === 2 && t[0] === t[1], t); }
+      await A.pg.click('#rAskBack');
+      await A.pg.waitForSelector('#rAskList');
+      ok('I5 ［戻る］＝一覧に戻る・送らない', calls('I5', 'mj_link_me').length === 1);
+      await A.pg.click('[data-ask="m2"]');
+      await A.pg.waitForSelector('#rAskYes');
+      await A.pg.click('#rAskYes');
       await A.pg.waitForSelector('#rAskMsg');
-      ok('I5 選んだ名が先に取られた＝字と一覧の出し直し（佐藤だけ）', (await txt(A.pg, '#rAskMsg')) === '先に他の人がつながりました' && J(await A.pg.$$eval('#rAskList [data-ask]', (b) => b.map((x) => x.textContent))) === J(['佐藤']) && J(calls('I5', 'mj_link_me')[1].args) === J({ p_room: 'r5', p_member: 'm2', p_none: false }));
-      await A.pg.click('#rAskNone');
-      await waitFor(async () => !(await has(A.pg, '#rAsk')), 3000);
-      ok('I5 ［いない］＝p_none・一覧が消える', J(calls('I5', 'mj_link_me')[2].args) === J({ p_room: 'r5', p_member: null, p_none: true }) && !(await has(A.pg, '#rAsk')), calls('I5', 'mj_link_me').map((x) => x.args));
+      ok('I5 ［はい］で1回送る（p_member）・先に取られた＝字と一覧の出し直し（佐藤だけ）', (await txt(A.pg, '#rAskMsg')) === '先に他の人がつながりました' && J(await A.pg.$$eval('#rAskList [data-ask]', (b) => b.map((x) => x.textContent))) === J(['佐藤']) && calls('I5', 'mj_link_me').length === 2 && J(calls('I5', 'mj_link_me')[1].args) === J({ p_room: 'r5', p_member: 'm2', p_none: false }), calls('I5', 'mj_link_me').map((x) => x.args));
+    });
+    // I5b (b)(c)（§2-3・§2-5・§2-6b）：［いない］＝名の一覧は残し［いない］の所が「名前」の欄＋［登録］・［ありません］は無い・p_none を送らない
+    //   同じ字＝送らず帯に字・打った字は描き直しで消えない・足す＝mj_write 1回で member_add＋member_link（同じ id・unlink なし）・足したら帯が消える
+    // I5w 名が多くて折り返す時も各行の左右の余白が揃う（12-05 司さん 赤丸・2名では箱が字の幅に縮み壊しが効かない＝CI 47463273718）
+    await step('I5w', async () => {
+      mkRoom('r5w');
+      const A = await device('I5w', 'u2', 'r5w');
+      const names = ['山田太郎', '鈴木一郎', '佐藤花子', '高橋次郎', '田中三郎', '伊藤四郎', '渡辺五郎'].map((n, i) => ({ member_id: 'w' + i, name: n }));
+      ctl('I5w').link = [{ ok: true, r: 'ask', names }];
+      await open(A.pg, '#rAsk');
+      const rows = await A.pg.evaluate(() => { const L0 = document.getElementById('rAskList').getBoundingClientRect(), by = {}; for (const x of document.querySelectorAll('#rAskList [data-ask]')) { const b = x.getBoundingClientRect(), t = Math.round(b.top); (by[t] = by[t] || []).push(b); } return Object.values(by).map((r) => [Math.round(r[0].left - L0.left), Math.round(L0.right - r[r.length - 1].right)]); });
+      ok('I5w 名が折り返す（2行以上）', rows.length >= 2, rows);
+      ok('I5w 折り返した各行の左右の余白が揃う（12-05 司さん 赤丸）', rows.length >= 2 && rows.every((g) => Math.abs(g[0] - g[1]) <= 1), rows);
+    });
+    await step('I5b', async () => {
+      mkRoom('r5b');
+      const A = await device('I5b', 'u2', 'r5b');
+      ctl('I5b').link = [{ ok: true, r: 'ask', names: [{ member_id: 'm2', name: '鈴木' }, { member_id: 'm3', name: '佐藤' }] }];
+      await open(A.pg, '#rAsk');
+      await A.pg.waitForSelector('#rAskName');
+      ok('I5b ［いない］＝名の一覧は残り・欄と［登録］・［いない］［ありません］の確かめは無い・欄は空', J(await A.pg.$$eval('#rAskList [data-ask]', (b) => b.map((x) => x.textContent))) === J(['鈴木', '佐藤']) && !(await has(A.pg, '#rAskNone, #rAskYes')) && (await txt(A.pg, '#rAskAdd')) === '登録' && (await A.pg.$eval('#rAskName', (i) => i.value)) === '' && !(await A.pg.evaluate(() => /ありません/.test(document.getElementById('rAsk').innerText))), await txt(A.pg, '#rAsk'));
+      const b = await box(A.pg, '#rAskAdd');
+      ok('I5b ［登録］＝16px・高さ44', b && b.h === 44 && b.f === '16px', b);
+      await A.pg.fill('#rAskName', '鈴木'); await A.pg.click('#rAskAdd'); await sleep(300);
+      ok('I5b (c) 同じ字＝送らない・「同じ名前が名簿にいます。上の名前を押してください」が帯に出る', calls('I5b', 'mj_write').length === 0 && (await txt(A.pg, '#rAskMsg')) === '同じ名前が名簿にいます。上の名前を押してください', await txt(A.pg, '#rAskMsg'));
+      await A.pg.fill('#rAskName', 'つかさ');
+      const r0 = calls('I5b', 'mj_read').length;
+      DB.get('r5b').read_ver++;
+      await A.pg.evaluate(() => { for (const cb of (window.__chans['ch-r5b'] || [])) cb({ payload: { v: 999 } }); });
+      await waitFor(async () => calls('I5b', 'mj_read').length > r0, 3000); await sleep(300);
+      ok('I5b 打った字は合図の描き直しで消えない', calls('I5b', 'mj_read').length > r0 && (await A.pg.$eval('#rAskName', (i) => i.value)) === 'つかさ', [calls('I5b', 'mj_read').length - r0, await A.pg.$eval('#rAskName', (i) => i.value).catch(() => null)]);
+      await A.pg.click('#rAskAdd');
+      await waitFor(async () => calls('I5b', 'mj_write').length >= 1 && !(await has(A.pg, '#rAsk')), 5000);
+      const w = calls('I5b', 'mj_write');
+      const ops = w.length ? w[0].args.p_ops : [];
+      ok('I5b (b) 足す＝mj_write 1回・ops は member_add＋member_link（同じ id・名はつかさ）だけ', w.length === 1 && J(ops.map((o) => o.op)) === J(['member_add', 'member_link']) && ops[0].member_id === ops[1].member_id && ops[0].name === 'つかさ', w.map((x) => x.args.p_ops));
+      ok('I5b mj_link_me の p_none は0回', calls('I5b', 'mj_link_me').every((x) => x.args.p_none === false), calls('I5b', 'mj_link_me').map((x) => x.args));
+      ok('I5b 足したら帯が消える', !(await has(A.pg, '#rAsk, #rAskMsg, #rAskErr')));
+    });
+    // I5c (d) 終えた部屋・見るだけ（view=1）では mj_link_me を呼ばない・帯を出さない（§2-1）
+    await step('I5c', async () => {
+      mkRoom('r5c', { closed: true });
+      const A = await device('I5c', 'u2', 'r5c');
+      ctl('I5c').link = [{ ok: true, r: 'ask', names: [{ member_id: 'm2', name: '鈴木' }] }];
+      await open(A.pg, '#vRoom .r-top, #rEmpty'); await sleep(500);
+      ok('I5c 終えた部屋＝mj_link_me 0回・#rAsk 無し', calls('I5c', 'mj_link_me').length === 0 && !(await has(A.pg, '#rAsk')), calls('I5c', 'mj_link_me').map((x) => x.args));
+      mkRoom('r5v');
+      const V = await device('I5v', 'u2', 'r5v', `http://127.0.0.1:${port}/taikyoku.html?room=r5v&league=L1&view=1`);
+      ctl('I5v').link = [{ ok: true, r: 'ask', names: [{ member_id: 'm2', name: '鈴木' }] }];
+      await open(V.pg, '#vRoom .r-top, #rEmpty'); await sleep(500);
+      ok('I5c 見るだけ（view=1）＝mj_link_me 0回・#rAsk 無し', calls('I5v', 'mj_link_me').length === 0 && !(await has(V.pg, '#rAsk')), calls('I5v', 'mj_link_me').map((x) => x.args));
+    });
+    // I5d (d2) S1：控えは closed:false・mj_read が closed を返す・mj_link_me は ask を遅れて返す＝帯を出さない
+    await step('I5d', async () => {
+      mkRoom('r5d', { closed: true });
+      const A = await device('I5d', 'u2', 'r5d', null, { seedOpen: true });
+      ctl('I5d').link = [{ ok: true, r: 'ask', names: [{ member_id: 'm2', name: '鈴木' }] }]; ctl('I5d').linkDelay = 1200;
+      await open(A.pg, '#vRoom .r-top, #rEmpty');
+      await waitFor(async () => calls('I5d', 'mj_link_me').length >= 1 && calls('I5d', 'mj_read').length >= 1, 5000);
+      await sleep(1800);
+      ok('I5d 古い控えで開いた終えた部屋＝link の返りが後でも #rAsk が出ない', calls('I5d', 'mj_read').length >= 1 && !(await has(A.pg, '#rAsk')), [calls('I5d', 'mj_link_me').length, calls('I5d', 'mj_read').length]);
+    });
+    // I5e (b2) S2：もうつながっている（myMember 在り）＝帯を描かない・足しを押せない
+    await step('I5e', async () => {
+      mkRoom('r5e', { links: { m1: 'u2' } });
+      const A = await device('I5e', 'u2', 'r5e');
+      ctl('I5e').link = [{ ok: true, r: 'ask', names: [{ member_id: 'm2', name: '鈴木' }] }];
+      await open(A.pg, '#rAdd');
+      await waitFor(async () => calls('I5e', 'mj_link_me').length >= 1 && calls('I5e', 'mj_read').length >= 1, 5000); await sleep(500);
+      ok('I5e つながっている人には帯（名・［いない］・欄）を出さない・書かない', !(await has(A.pg, '#rAsk, #rAskNone, #rAskAdd')) && calls('I5e', 'mj_write').length === 0);
+    });
+    // I5f (e) 開いている間に終えた合図＝帯が消える（roomInfo の closed）
+    await step('I5f', async () => {
+      mkRoom('r5f');
+      const A = await device('I5f', 'u2', 'r5f');
+      ctl('I5f').link = [{ ok: true, r: 'ask', names: [{ member_id: 'm2', name: '鈴木' }] }];
+      await open(A.pg, '#rAsk');
+      DB.get('r5f').closed = true; DB.get('r5f').read_ver++;
+      await A.pg.evaluate(() => { for (const cb of (window.__chans['ch-r5f'] || [])) cb({ payload: { v: 999 } }); });
+      const t = await waitFor(async () => !(await has(A.pg, '#rAsk')), 4000);
+      ok('I5f 終えた合図で帯が消える', t >= 0);
     });
     // I6 名簿（12-05 司さん「ごちゃごちゃ・対局の名簿から招待を出すな」）：持ち主でも行は［名前を直す］［消す］だけ・つながった名も［消す］（押すと unlink＋active false）・［招待］［つながりを外す］は無い
     await step('I6', async () => {
@@ -273,7 +367,17 @@ const MUT = [
   { file: GN, from: 'if (busy) return; // 2度押しは1回だけ送る', to: '// 2度押し', name: '2度押しで2回書く', only: 'I1' },
   { file: GN, from: 'if (named(user.id)) return;', to: '', name: '名が在っても毎回読む', only: 'I1' },
   { file: GR, from: '  tgOpen(); // ID-TSUNAGU', to: '  // ID-TSUNAGU', name: '開いた時につながない', only: 'I4,I5' },
-  { file: GR, from: "mid ? { p_room: rid, p_member: mid, p_none: false } : { p_room: rid, p_member: null, p_none: true }", to: "{ p_room: rid, p_member: mid, p_none: false }", name: '［いない］で p_none を送らない', only: 'I5' },
+  { file: GR, from: "b.onclick = () => { const m = tg.ask && tg.ask.names.find((x) => x.member_id === b.dataset.ask); if (!m || tg.busy) return; tg.conf = { mid: m.member_id, name: m.name }; tg.msg = null; rerender(); };", to: "b.onclick = () => tgPick(b.dataset.ask);", name: '名を押したら確かめずに送る', only: 'I5' },
+  { file: GR, from: "if (VIEW || dead || shut()) return; // §2-1", to: "if (VIEW || dead) return; // §2-1", name: '終えた部屋で tgOpen を呼ぶ', only: 'I5c' },
+  { file: GR, from: "    if (shut()) { tgOff(); return; } // S1", to: "    // S1", also: [{ from: "    if (VIEW || shut() || page !== 'room') return '';", to: "    if (VIEW || page !== 'room') return '';" }], name: 'await の後の shut() の見直しを外す（帯の shut() の守りも外す）', only: 'I5d' },
+  { file: GR, from: "sendMe([{ op: 'member_add', member_id: id, name: nm }", to: "sendMe([{ op: 'member_unlink', member_id: id }, { op: 'member_add', member_id: id, name: nm }", name: '帯の足しに member_unlink を混ぜる', only: 'I5b' },
+  { file: 'css/gamen.css', from: '.r-tg .chips { justify-content: center; }', to: '.r-tg .chips { }', name: '名の行の左右の余白を揃えない', only: 'I5w' },
+  { file: GR, from: ", { op: 'member_link', member_id: id }], { mid: id, name: nm, addKey: key, add: true, tg: true });", to: "], { mid: id, name: nm, addKey: key, add: true, tg: true });", name: '足す時 member_link を落とす', only: 'I5b' },
+  { file: GR, from: "if (st.members.some((m) => m.active && m.name_key === key)) { tg.msg = '同じ名前が名簿にいます。上の名前を押してください'; rerender(); return; }", to: "", name: '同じ字の止めを外す', only: 'I5b' },
+  { file: GR, from: "はあなたですか？</span><div class=\"chips\">'", to: "はあなたですか？</span><div class=\"r-cand\">'", name: '［はい］［戻る］を縦に戻す', only: 'I5' },
+  { file: GR, from: "if (tg.ask && !myMember()) {", to: "if (tg.ask) {", name: 'つながっていても帯を描く', only: 'I5e' },
+  { file: GR, from: "if (patch.closed) { tgOff(); ", to: "if (patch.closed) { ", also: [{ from: "    if (VIEW || shut() || page !== 'room') return '';", to: "    if (VIEW || page !== 'room') return '';" }], name: '終えた合図で帯を消さない（帯の shut() の守りも外す）', only: 'I5f' },
+  { file: GR, from: "ip.oninput = () => { tg.typed = ip.value; };", to: "ip.oninput = () => {};", name: '帯の欄の字を描き直しで消す', only: 'I5b' },
   { file: 'js/gamen-taikyoku.mjs', from: '  if (inv) { inviteJoin(inv); return; }', to: '', name: '招待の URL で入らない', only: 'I8' },
   { file: 'js/gamen-core.mjs', from: "case 'invite_gone': return", to: "case 'invite_gone_x': return", name: '切れた招待の字を出さない', only: 'I8' },
 ];

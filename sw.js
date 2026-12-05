@@ -8,10 +8,10 @@
  * ★install は続きの置き場を作らない★（swupd_sadame v1.3.1 §1：WebKit は落ちた install だけが触った控えを中身ごと捨て、名前だけ残して以後の put を黙って捨てる＝11-27 測った）。
  * 入れ替え：install で skipWaiting しない。画面の［入れ替える］で SKIP_WAITING が来た時だけ（js/sw-reg.js）。
  */
-const VER = 'd5781ed02a8b';
+const VER = '667c8e0ef9a6';
 const ASSETS = /*ASSETS-BEGIN*/[
   ['/css/app.css', '82e16f8a0e06722365c084d040b73b9fff7c5785eddc4703fbad62324b3c8bc6'],
-  ['/css/gamen.css', 'e784b9eba7855350437baa72d6f6a48e72a4a2591f847c706081ed2f0d4dcd58'],
+  ['/css/gamen.css', '21cb5d97ab4089d4889d2b4ac4ee4c8914667bbf51ffc97b851ad38cea04ae82'],
   ['/hayami.html', 'c7bc810ac6db0b854f1c390ed4eeaba37c95f4c4685d4ad8f50db8f36d598cc4'],
   ['/icons/apple-touch-icon.png', '21c5521d6542c0ba80efacadf3821ee9a56c499a008619075f75f6c6d9f56ff0'],
   ['/icons/icon-192.png', '5857277bafb6ddcbfa834336110ec15859121db6bc7371f4bab8021fc5b6dc6a'],
@@ -24,8 +24,8 @@ const ASSETS = /*ASSETS-BEGIN*/[
   ['/js/gamen-core.mjs', '838894e981ef755968727fdf9df799f8c84b518019b8b445e667b4de274134c2'],
   ['/js/gamen-home.mjs', '79b4fc957d8d708b4ff41074c8e7a3ab58acb4479d202be1d217c066dbdc145c'],
   ['/js/gamen-league.mjs', 'ca2a95208bbbfa37d4985f648664a3804a62c104ae7450cc1583fc6852f865b6'],
-  ['/js/gamen-namae.mjs', 'b38f04a2df356e2372a231cd00793b22de0eccff0013f1088027189937253335'],
-  ['/js/gamen-room.mjs', '7ba7bf721c674fc1e07d02d6a1f3b27326cccb14413112ff82422258489cd357'],
+  ['/js/gamen-namae.mjs', '8d75484b25374e94fcf74cdd33144952cbfb45f04123ab310beb489d5c6e9e8b'],
+  ['/js/gamen-room.mjs', 'd3c65c7b48ca6e89e5e80a6e7e9ed8cd4fae41dec235447a2da7f5a00ed41d5f'],
   ['/js/gamen-rules.mjs', 'ff53dd105a02dd99521fdef33f823d5355cf22ce97c61d3f44a5e2410bd8061c'],
   ['/js/gamen-senseki.mjs', 'fcfab3fd0d195f8f76c1727f2fb3e32f2aff57eae878e33859f16da8f6806288'],
   ['/js/gamen-taikyoku.mjs', '94061c92001abd30887f908ff210dcb6d77c32e18215b55d90829a4cbbd1e959'],
@@ -61,7 +61,7 @@ const ASSETS = /*ASSETS-BEGIN*/[
   ['/lib/seisan.mjs', 'ac609fc99604e74543278c4b327f3dc13e1efb2ad340768f24e3954890c573bb'],
   ['/lib/shanten.mjs', 'c996f78b984a5b40c966f53bb9ae2c33e6e5ec9d5de9e07c568a31ebcce10512'],
   ['/lib/tiles.mjs', 'e2bd47542544f03e5a57d71cb09627dd995ca3b011f602fbdf108c1f6993abc5'],
-  ['/lib/tsunagi.mjs', '44327c86b73da2601064689ca757316d6dc9a53056c2068838c3ba57147bd762'],
+  ['/lib/tsunagi.mjs', 'fef58d5f5d86a31748ed55dd23e9f50003d2cce962fe0dddc5aeb8ee061ede06'],
   ['/lib/url-token.mjs', 'ee07da319cfea8a33cd1d2b049a60232fd1eaa63eaa5f7789f658931c17bb04c'],
   ['/machi.html', 'e90ddcde5e14ffd8830168be90dd8e021a431dd7580c040fd6b2e3a46c9da54e'],
   ['/manifest.json', '5d695eeb2f751e68f43ffd19adfec9144eccf4466f69dd9f86a48c4e00508afa'],

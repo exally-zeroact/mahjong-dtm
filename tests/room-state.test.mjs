@@ -1100,7 +1100,7 @@ console.log('■ C4 途中でルールを変える（c4_sadame v3.3 §2・§3・
   const R2 = umaR([40, 20, -20, -40]);
   // 役・direct
   ok('C4 table_rules は並びに積めない（err direct）', err(applyOps(st0, [tr(R2)], { role: 'kan' })) === 'direct@undefined');
-  ok('C4 table_rules は kan の役（nyu は mj_role）', applyOps(st0, [tr(R2)], { direct: true, role: 'nyu' }).res.err === 'mj_role');
+  ok('C4 table_rules は入った人（nyu）も通る（KENGEN v4）', applyOps(st0, [tr(R2)], { direct: true, role: 'nyu' }).ok === true);
   // 区切り（鍵同じ）
   const a = applyOps(st0, [tr(R2)], K);
   ok('C4 区切り（チップの鍵同じ）→ ok・前の卓に next_table_id と split_same true', a.ok && Tb(a.state, 't1').next_table_id === T2 && Tb(a.state, 't1').split_same === true, J(a.res));
@@ -1337,7 +1337,7 @@ console.log('■ D2 リーグの頁の写し scope（d2_sadame v1.1 §2）');
     ['A35 締めた日の取り消した卓は bad@table_id（取り消しが締めの前）', sdVt, [trA('u1')], { scope: scD }, 'bad@table_id'],
     ['A35 scope でなくても日に league_id・締めた日 → settled@t1/s1', lgS, [trA('t1')], { role: 'kan' }, 'settled@t1/s1'],
     ['A35 scope でない league_id の日・役 nyu → 通す（倉庫が決める）', lgO, [trA('t1')], {}, 'ok'],
-    ['A35 ふつうの日・役 nyu → mj_role:kan（今まで通り）', base(), [trA('t1')], {}, 'mj_role:kan'],
+    ['A35 ふつうの日・役 nyu → ok（KENGEN v4）', base(), [trA('t1')], {}, 'ok'],
     ['A35 ふつうの日・役 kan → ok・締めた後でも ok（ふつうの日に締めの門は無い）', shut(base(), 's1'), [trA('t1')], { role: 'kan' }, 'ok'],
   ]) {
     const r = applyOps(st, ops, { now: '2026-11-23T21:00:00+09:00', direct: true, ...o });

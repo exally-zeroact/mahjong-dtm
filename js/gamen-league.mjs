@@ -24,6 +24,7 @@ import { playersLabel } from '../lib/players-label.mjs'; // yon3 §4 止め6
 import { mountRules, ruleKeyErr } from './gamen-rules.mjs';
 import { makeAizuRead } from '../lib/aizu-read.mjs';
 import { poolMap } from '../lib/read-pool.mjs'; // 4l：倉庫の読みの席（人ごとに同時4本）を踏まない並べ読み
+import * as LgOut from '../lib/league-out.mjs'; // LEAGUE-SHUURYOU §5：この端末に残ったリーグの送れていない点の帯（ホームと同じ部品）
 import { meiboErr, nameCheck, memberOp, memberUse, offText, pressOp, keepId } from '../lib/meibo.mjs';
 
 const LOGIN = new Set(['mj_reauth', 'mj_session']);
@@ -172,7 +173,8 @@ function renderList() {
   show('vList');
   bar('ホーム', 'リーグ', null);
   let h = msgHtml(listMsg, 'l');
-  if (!loaded) { $('vList').innerHTML = h; wireMsg('l', listMsg); return; }
+  h += LgOut.scan(me && me.id, localStorage).map((it) => LgOut.bandHtml(it, esc, outAsk)).join(''); // LEAGUE-SHUURYOU §5：読みを待たずに出す（端末だけの物）
+  if (!loaded) { $('vList').innerHTML = h; wireMsg('l', listMsg); wireOut(); return; }
   let liveAll = 0;
   for (const rid of order) {
     const x = rooms.get(rid);
@@ -182,7 +184,7 @@ function renderList() {
     }
     const R = x.read.room;
     const owner = R.owner === true, closed = R.closed === true;
-    const live = x.read.leagues.filter((l) => !l.voided);
+    const live = x.read.leagues.filter((l) => !l.voided && !l.ended_at); // LEAGUE-SHUURYOU §5：終えたリーグは一覧から消す（戦績には残る）
     liveAll += live.length;
     if (!live.length) continue;
     h += '<section class="lg-room" data-room="' + esc(rid) + '"><h3 class="sec lg-heya" data-heya>部屋 ' + esc(roomName(x)) + (closed ? '<small class="lg-owari" data-owari>終わった部屋</small>' : '') + '</h3><div class="list">';
@@ -216,6 +218,7 @@ function renderList() {
   h += '<button class="btn btn-main lg-add" type="button" id="lAdd">＋ リーグ</button>';
   $('vList').innerHTML = h;
   wireMsg('l', listMsg);
+  wireOut();
   $('lAdd').onclick = openPick;
   for (const b of $('vList').querySelectorAll('[data-edit]')) b.onclick = () => openEdit(b.dataset.r, b.dataset.edit);
   for (const b of $('vList').querySelectorAll('[data-own]')) b.onclick = () => ownerSet(b.dataset.r, b.dataset.own);
@@ -225,6 +228,13 @@ function renderList() {
   for (const b of $('vList').querySelectorAll('[data-roster]')) b.onclick = () => { const x = rooms.get(b.dataset.roster); x.roster = !x.roster; x.mm = null; x.redit = null; if (x.roster) rosterLoad(b.dataset.roster); renderList(); };
   wireRoster();
   for (const b of $('vList').querySelectorAll('[data-reread]')) b.onclick = async () => { const k = await readOne(b.dataset.reread); if (k === 'mj_session') relogin(() => loadAll()); renderList(); };
+}
+let outAsk = null; // LEAGUE-SHUURYOU §5：［この端末の分を捨てる］の確かめを開いているリーグ
+function wireOut() {
+  const v = $('vList');
+  for (const b of v.querySelectorAll('[data-lgdrop]')) b.onclick = () => { outAsk = b.dataset.lgdrop; renderList(); };
+  for (const b of v.querySelectorAll('[data-lgno]')) b.onclick = () => { outAsk = null; renderList(); };
+  for (const b of v.querySelectorAll('[data-lgdrop2]')) b.onclick = () => { LgOut.drop(me.id, b.dataset.lgdrop2, localStorage); outAsk = null; renderList(); };
 }
 function wireMsg(pre, m) {
   if (!m) return;
@@ -244,7 +254,7 @@ async function rosterLoad(rid) {
   const got = await poolMap(live, (l) => rpc('mj_read', { p_room_id: rid, p_what: 'league', p_args: { league_id: l.league_id } })); // 4l
   if (rooms.get(rid) !== x || x.rseq !== seq) return;
   if (got.some((r) => !r || r.ok !== true || !r.st)) { x.mm = { err: true }; renderList(); return; }
-  x.mm = { sts: got.map((r) => r.st) };
+  x.mm = { sts: got.map((r) => r.st), ends: got.map((r) => !!(r.league && r.league.ended_at)) }; // LEAGUE-SHUURYOU §5：終えたリーグの日は締めた扱い
   renderList();
 }
 function rosterHtml(rid, x, mem, gone, closed) {
@@ -264,7 +274,7 @@ function rosterHtml(rid, x, mem, gone, closed) {
       h += '<div class="li li-sub lg-ed" data-ed="rename"><input class="h-in" id="rnIn" maxlength="20" autocomplete="off" value="' + esc(ed.val != null ? ed.val : m.name) + '" aria-label="新しい名前"><span class="lg-btns"><button class="btn-s" type="button" data-rnok="' + mid + '" data-r="' + R + '"' + (busy ? ' disabled' : '') + '>保存</button><button class="btn-s" type="button" data-edno="' + R + '">やめる</button></span></div>';
     }
     if (ed && ed.mid === m.member_id && ed.kind === 'off') {
-      const u = memberUse(x.read.st, (x.mm && x.mm.sts) || [], m.member_id);
+      const u = memberUse(x.read.st, (x.mm && x.mm.sts) || [], m.member_id, (x.mm && x.mm.ends) || []);
       h += '<div class="li li-sub lg-ed" data-ed="off"><span class="lg-names" data-offt>' + esc(offText(m.name, u)) + '</span><span class="lg-btns"><button class="btn-s" type="button" data-offok="' + mid + '" data-r="' + R + '"' + (busy ? ' disabled' : '') + '>外す</button><button class="btn-s" type="button" data-edno="' + R + '">やめる</button></span></div>';
     }
     h += msg(m);

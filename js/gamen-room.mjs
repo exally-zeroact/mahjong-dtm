@@ -60,6 +60,7 @@ export function markSynced(uid, rid) { try { localStorage.setItem(SYNCED(uid, ri
 const POLL_MS = 10000;               // 読み直し（頁が見えている間だけ）
 const STALE_MS = 30000;              // 最後に倉庫の物を入れてからこれを越えたら「最新を読めていません」
 const SENT_MAX_MS = 6 * 24 * 3600e3; // op_results は7日で掃除（schema.sql:1162）＝送った印から6日を越えた未決の先頭は送らずに held stale
+const SHARE_REOPENED = new Set(); // SHARE v2.1 §2-5：控え solo→倉庫 shared の開き直しは部屋ごとに1回まで（写しが通らない時も回らない）
 const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 /* mj_read を直に呼ぶ（gamen-core の rpc() は data だけで error・status を落とす＝約束⑤と同じ形）。返し＝{data,error,status} か {error} */
 /* P5（p5_sadame v1.3 §4）：a＝readArgs の {v:3, sessions, since?}（mountRoom の読み）か since（数・null）＝その時は {v:3} と since だけ（★v を付ける＝最後の3開催＋取り消していない最後だけが来る★） */
@@ -77,9 +78,10 @@ export async function readLeague(rid, lid, since) {
 }
 /* D2：リーグの控え（league＝D1 §2 の形・days＝その日の版）。'league' の返しが ok で league が在る時だけ書く */
 const LINFO = (uid, lid) => 'mj-league-info:' + uid + ':' + lid;
-export function saveLeagueInfo(uid, lid, d) {
+export function saveLeagueInfo(uid, lid, d, rid) { // LEAGUE-SHUURYOU §5 v5 止め2：rid も控える（league の物に room_id が無い＝ホーム・league.html の帯の［開く］に使う）
   if (!d || typeof d !== 'object' || !d.league || typeof d.league !== 'object') return null;
-  const v = { league: d.league, days: Array.isArray(d.days) ? d.days : [] };
+  let r0 = null; if (!rid) { try { const o = JSON.parse(localStorage.getItem(LINFO(uid, lid)) || 'null'); if (o && typeof o.rid === 'string') r0 = o.rid; } catch { /* 前の rid が読めない＝無し */ } }
+  const v = { league: d.league, days: Array.isArray(d.days) ? d.days : [], rid: rid || r0 };
   try { localStorage.setItem(LINFO(uid, lid), JSON.stringify(v)); } catch { /* 書けなくても読みのたびに置く */ }
   return v;
 }
@@ -143,7 +145,7 @@ export function closeErrText(r) {
   return errText(r || {});
 }
 const SETTLED_T = 'この日は終わっています。卓は消せません'; // L §1 A25：締めたリーグの日の卓（err settled・l_sadame v1.3）
-export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, note, closedObi, reopen, league, view }) {
+export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, relogin, note, closedObi, reopen, league, view }) {
   leaveRoom();
   const uid = me.id, rid = room.room_id;
   // D2：リーグの対局は写し・並びを部屋と別の鍵に置く（部屋の写しとリーグの日を混ぜない）
@@ -195,7 +197,6 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   let tKai = null; // 5w §4（v2.3 §3）：途中経過で卓ごとに選んだ回戦＝Map(鎖の頭→no)・null／無い・範囲の外＝その卓の一番新しい
   const nextH = { busy: false, p: null, msg: null }; // 5w §3：［次の対局へ］の直送の押し中・字（人を選ぶ頁）
   let nextNote = null; // 5w §3：［次の対局へ］が他の端末に先を越された字（卓の頁の釦の下）
-  let takuMenu = null; // NEXT2 §3：［…］を開いている卓（鎖の頭）
   let lgAsk = false, lgOk = false; // L §1 A23（l_sadame v1.3 止め2）：［リーグを終了］の卓2つ以上の確かめ＝lgAsk は出している頁（'room'|'seisan'）・lgOk は［締めてホームへ］を押した印
   let pmErr = null;       // チップ等の［−］［＋］が弾かれた時の字（黙らない・v1.1）
   // mochi v4.7 §4：［対局前の得点 ▾］＝開いているか・打ちかけ { tid, vals: { member_id: 字 }, rate: 字, adding: 字|null }（描き直しで残す・頁の中だけ）・弾かれた時の字
@@ -216,7 +217,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   let mergeTimer = null; // P-a：± は押した時に並びの最後の open の組へ入る（最後に押してから 0.3秒で閉じて送る・記憶だけの merge はやめた）
   let fixing = null;      // C4 §3b：精算の内訳で［直す］を開いている前の卓の枚 { t, m, kind }
   const kumiDraft = new Map(); // 12-02 総当たり2 P1：組替えの選ぶ頁で［始める］の前に ‹ で戻った時の選びかけ（卓の id → 席・端末の中だけ）
-  const toRoom = () => { if (picking && picking.reK === 'new' && picking.tid) kumiDraft.set(picking.tid, picking.seats.slice()); tKai = null; takuMenu = null; takuDel = null; endAsk = false; lgAsk = false; lgOk = false; page = 'room'; entry = null; picking = null; viewSnap = false; confirming = false; closeErr = null; pmErr = null; fixing = null; ruleCtl = null; ruleMsg = null; ruleMem = null; ruleMemSeq++; ruleMemo = false; hist = null; histSeq++; histMsg = null; histWait = null; render(); };
+  const toRoom = () => { if (picking && picking.reK === 'new' && picking.tid) kumiDraft.set(picking.tid, picking.seats.slice()); tKai = null; takuDel = null; endAsk = false; lgAsk = false; lgOk = false; page = 'room'; entry = null; picking = null; viewSnap = false; confirming = false; closeErr = null; pmErr = null; fixing = null; ruleCtl = null; ruleMsg = null; ruleMem = null; ruleMemSeq++; ruleMemo = false; hist = null; histSeq++; histMsg = null; histWait = null; render(); };
 
   if (!room.rules) {
     bar({ back: 'ホーム', title: '対局' });
@@ -240,6 +241,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   const laneFree = async (ms = 8000) => { const t0 = Date.now(); while (lane && !dead && Date.now() - t0 < ms) await new Promise((s) => setTimeout(s, 100)); return !lane; }; // 3m F9
   let lane = false;        // 送りと読みは1本ずつ（送り中に次の送り・読みを始めない）
   let dead = false;        // 開き直した・頁を替えた（前の返しを捨てる）
+  let shareWait = false, shareMsg = null; // SHARE v2.1 §2-1・§2-4：［共有］を押している間は止める・電波などの字
   let mounted = false;     // 開き終えるまで送らない（開いた時の ensureTable の commit は開き終えた後の sync→kick で送る）
   let stopped = null;      // 'login'｜'gone'＝送りと読みを止める
   let loginErr = null;     // 'mj_session'｜'mj_reauth'
@@ -337,9 +339,17 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (typeof r.owner === 'boolean' && r.owner !== (room.owner === true)) patch.owner = r.owner; // A6 §1：mj_read の room だけが boolean の owner を持つ（2台目の持ち主の端末にも［部屋を消す］）
     if (typeof r.role === 'string' && r.role && r.role !== room.role) patch.role = r.role; // F7 v4 M2：後から管になった（role_set・継ぎ）＝控えの役も倉庫に合わせる（出る時の字・［ルール］の出し）
     if (typeof r.channel_key === 'string' && r.channel_key && r.channel_key !== room.channel_key) patch.channel_key = r.channel_key; // 2c-2f：名が変わった（room_secret など）＝控えを書き換えて付け直す
+    // SHARE v2.1 §2-2：倉庫の url_token は字（hex 32）の時だけ控えの token へ＝★null（古い部屋・閉じた部屋）は写さない・消さない★（作った端末の URL を残す）
+    if (typeof r.url_token === 'string' && /^[0-9a-f]{32}$/.test(r.url_token) && r.url_token !== room.token) patch.token = r.url_token;
+    if (typeof r.from_share === 'boolean' && r.from_share !== (room.from_share === true)) patch.from_share = r.from_share;
+    // SHARE v2.1 §2-5：別の端末で共有された＝控え solo・倉庫 shared → kind・name を写して1回だけ開き直す（購読・shared の形）
+    const flip = r.kind === 'shared' && room.kind === 'solo';
+    if (flip) patch.kind = 'shared';
+    if (r.kind === 'shared' && typeof r.name === 'string' && r.name && r.name !== room.name) patch.name = r.name;
     if (!Object.keys(patch).length) return;
     Object.assign(room, patch);
     patchRoom(uid, rid, patch);
+    if (flip && reopen && !SHARE_REOPENED.has(uid + ':' + rid)) { SHARE_REOPENED.add(uid + ':' + rid); reopen(); return; }
     st.rules = room.rules;
     if (patch.closed) { tgOff(); try { localStorage.removeItem(PCLOSE); } catch { /* 読めなくても closed が勝つ */ } if (!table && !closedHold()) setTable(closedTable()); } // 終わった＝終える送りの印は要らない
     if ((patch.channel_key || patch.closed) && mounted) joinChan(); // 2c-2f：新しい名へ付け直す（古い名は外す）・終えた部屋は外すだけ
@@ -498,7 +508,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (room.gone === true) { room.gone = false; patchRoom(uid, rid, { gone: false }); } // A6 §1：読めた＝部屋は在る（戻された）＝gone を外す（same の読みでも）
     if (d.same) { lastIn = Date.now(); return 'same'; }
     roomInfo(d.room); // ★closed は写しを置き換える前に控えへ（約束⑦）・rules も控えへ（約束④）
-    if (LG) { const li = saveLeagueInfo(uid, LG, d); if (li) lgInfo = li; } // D2：L か・リーグの版・その日の版（置き換えない時も新しくする）
+    if (LG) { const li = saveLeagueInfo(uid, LG, d, rid); if (li) lgInfo = li; } // D2：L か・リーグの版・その日の版（置き換えない時も新しくする）
     if (st.needs_upload) return 'skip';              // 端末だけの写し＝2e まで倉庫の物で上書きしない
     if (closedHold()) return 'skip';                 // 約束③
     // P-a §1-6：± は押した時から並びに居る（open の組も下の当て直しで当たる）＝ここで閉じない
@@ -607,8 +617,8 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   const nonL = (t) => !!LG && lgDay(t) && !isL(); // §3 止め1：リーグの日で L でない
   // L §1 A23：リーグの対局の頁のリーグの日＝［対局終了］の代わりに［リーグを終了］（L だけ・締めるのは日ごと＝全部の卓）
   const lgEndSid = (sid) => !!LG && lgSess(st.sessions.find((x) => x.session_id === sid));
-  const endW = (sid, s) => (lgEndSid(sid) ? s.replace('対局終了', 'リーグを終了') : s);
-  const LG_HINT = '今日の対局を終えます。リーグは次の日も続けられます';
+  const endW = (sid, s) => (lgEndSid(sid) ? s.replace('対局終了', '対局を中断') : s); // LEAGUE-SHUURYOU §1：リーグの日の［対局終了］は［対局を中断］（12-04 司さん「続きをするなら対局を中断やろが」）
+  const LG_HINT = '今日の分を締めます。次に開くと新しい日でこのリーグの続きです（途中経過は前の日も合わせます）'; // LEAGUE-SHUURYOU §1
   // 卓が2つ以上の日は押すと必ず1回確かめ（卓ごとの回の数・点がまだの回）。最後に点が入った時刻は倉庫の読みに無い（半荘に時刻の欄が無い）ので出さない
   const lgNeedAsk = (sid) => lgEndSid(sid) && chainHeads(sid).length > 1;
   function lgAskHtml(sid, pre) {
@@ -911,7 +921,10 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const v = table ? chainView(st, table.table_id) : { date: today(), rate: baseRules().rate ?? null, rows: [], nextNo: 1, windows: [], seatPeople: [], parts: [] }; // C4 §5a：鎖で1つ
     shownTag = tagKey();
     const tkLeft = el.querySelector('#rTaku') ? el.querySelector('#rTaku').scrollLeft : 0; // 描き直しても横の位置を残す
-    let h = viewDayHtml() + (LG && table ? '<div class="r-tochu-top"><button type="button" class="btn-s" id="rTochu">途中経過</button></div>' : '') + takuHtml() + '<div class="r-top"><span>' + esc(md(v.date)) + '・' + rateText(v.rate) + '</span>' + liveTag() + '</div>' + bandsHtml() + noteHtml; // v7.1 §3（12-02）：名前の帯（F7 v4 M3）は外した＝戦績は名前ごと・本人を決めない
+    // SHARE v2.1 §2-1：bar の下の右寄せに［共有］（部屋なしは持ち主で端末だけの写しが無い時・shared は開いた部屋）。VIEW・終えた部屋は出さない
+    const shareOk = !!onShare && !shut() && !(room.kind === 'solo' && (room.owner !== true || st.needs_upload));
+    const topB = (LG && table ? '<button type="button" class="btn-s" id="rTochu">途中経過</button>' : '') + (shareOk ? '<button type="button" class="btn-s" id="rShareTop"' + (shareWait ? ' disabled' : '') + '>共有</button>' : '');
+    let h = viewDayHtml() + (topB ? '<div class="r-tochu-top">' + topB + '</div>' : '') + (shareOk && shareMsg ? '<p class="r-check bad" id="rShareMsg">' + esc(shareMsg) + '</p>' : '') + takuHtml() + '<div class="r-top"><span>' + esc(md(v.date)) + '・' + rateText(v.rate) + '</span>' + liveTag() + '</div>' + bandsHtml() + noteHtml; // v7.1 §3（12-02）：名前の帯（F7 v4 M3）は外した＝戦績は名前ごと・本人を決めない
     if (isAlt(table)) h += '<div class="r-white" id="rAltObi">' + esc(playersLabel(chainLast(table).rules)) + 'の卓（リーグのもう一方のルール）</div>';
     h += mochiHtml(v); // mochi §4・§6-1：▾ は表の有る無しに関わらず点の表の上（右）
     // 5w §3・§4：リーグの日の卓は今の回戦（鎖の最後の卓の kai）の半荘だけ（▾ なし）・見るだけは全回戦を縦に（見出し「N回戦」）。窓と精算は卓の全部のまま（司さん 12-04「リーグ全体でやれや」）
@@ -939,7 +952,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (table && !shut()) {
       if (lgEndSid(sid)) {
         if (isL() && !writeBlocked() && !settled) h += takuGoneHtml(sid); // NEXT2 §3：頁の下は消した卓の［戻す］だけ（［卓Nを消す］は札の右の［…］）・L だけ・日が開いている時
-        if (endL) h += (lgAsk === 'room' ? lgAskHtml(sid, 'r') : '<button class="btn btn-main" id="rEnd"' + (closingOn() || goHome ? ' disabled' : '') + '>リーグを終了</button>') + '<p class="r-hint" id="rLgHint">' + LG_HINT + '</p>';
+        if (endL) h += (lgAsk === 'room' ? lgAskHtml(sid, 'r') : '<button class="btn btn-main" id="rEnd"' + (closingOn() || goHome ? ' disabled' : '') + '>対局を中断</button>') + '<p class="r-hint" id="rLgHint">' + LG_HINT + '</p>';
       } else if (endN) h += '<button class="btn btn-main" id="rEnd"' + (closingOn() || goHome ? ' disabled' : '') + '>対局終了</button>';
     }
     el.innerHTML = h;
@@ -955,13 +968,13 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   const voidHeads = (sid) => st.tables.filter((t) => t.session_id === sid && t.voided === true && !st.tables.some((x) => x.next_table_id === t.table_id));
   // NEXT2 §3：［…］を出す条件＝今の［卓Nを消す］と同じ（L・日が開いている・締めていない・終えていない・その日の卓が2つ以上）
   const takuCan = (sid) => !!LG && isL() && !writeBlocked() && !shut() && lgEndSid(sid) && !st.settles.some((x) => x.session_id === sid) && dayHeads(sid).length > 1;
-  function takuMenuHtml(sid, on) {
-    if (takuMenu !== on || !takuCan(sid)) return '';
+  // LEAGUE-SHUURYOU §3（12-04 司さん「➕卓の横に固定」）：［…］と開く札は外した＝［この卓を消す］は［＋卓］の右に固定（今の卓に効く）・点が在る時だけ確かめ
+  function takuAskHtml(sid, on) {
+    if (takuDel !== on || !takuCan(sid)) return '';
     const t = dayHeads(sid).find((x) => x.table_id === on);
-    if (!t) return '';
     const m = chainPts(on);
-    if (takuDel === on && m) return '<div class="r-red" id="rTkDelAsk"><b>' + esc(t.label || '卓') + ' には ' + m + ' 回の点があります。消すと途中経過と精算から外れます（記録は残り、戻せます）</b><button class="btn btn-aka" id="rTkDel2">消す</button><button class="btn btn-line" id="rTkDelNo">やめる</button></div>';
-    return '<div class="r-tk-menu"><button type="button" class="btn btn-aka-line" id="rTkDel">' + esc(t.label || '卓') + 'を消す</button></div>';
+    if (!t || !m) return '';
+    return '<div class="r-red" id="rTkDelAsk"><b>' + esc(t.label || '卓') + ' には ' + m + ' 回の点があります。消すと途中経過と精算から外れます（記録は残り、戻せます）</b><button class="btn btn-aka" id="rTkDel2">消す</button><button class="btn btn-line" id="rTkDelNo">やめる</button></div>';
   }
   function takuGoneHtml(sid) {
     const gone = voidHeads(sid);
@@ -971,7 +984,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (!table || writeBlocked() || !isL()) return;
     const sid = table.session_id;
     const r = commit(tableChain(st, hd).map((tid) => ({ op: 'table_edit', table_id: tid, voided: v })));
-    takuDel = null; takuMenu = null;
+    takuDel = null;
     if (!r.ok) { takuMsg = r.err === 'settled' ? SETTLED_T : r.msg || errText(r, 'league') || '卓を' + (v ? '消せ' : '戻せ') + 'ませんでした。'; render(); return; }
     takuMsg = null;
     const nx = v ? dayHeads(sid)[0] : st.tables.find((t) => t.table_id === hd);
@@ -1132,12 +1145,12 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     for (const t of heads) {
       const alt = isAlt(chainLast(t));
       h += '<button type="button" class="r-tk" data-tk="' + esc(t.table_id) + '" aria-pressed="' + (t.table_id === on) + '">' + esc(t.label || '卓') + (alt ? '<small>（' + esc(playersLabel(chainLast(t).rules)) + '）</small>' : '') + '</button>';
-      if (t.table_id === on && takuCan(sid)) h += '<button type="button" class="r-tk r-tk-more" id="rTkMore" aria-label="' + esc(t.label || '卓') + 'の操作" aria-expanded="' + (takuMenu === on) + '">…</button>'; // NEXT2 §3
     }
     const canAdd = isL() && !shut() && lgDay(table);
     if (canAdd) h += '<button type="button" class="r-tk r-tk-add" id="rTakuAdd"' + (closingOn() ? ' disabled' : '') + '>＋卓</button>';
+    if (takuCan(sid)) h += '<button type="button" class="r-tk r-tk-del" id="rTkDel">この卓を消す</button>'; // LEAGUE-SHUURYOU §3
     h += '</div>';
-    h += takuMenuHtml(sid, on);
+    h += takuAskHtml(sid, on);
     return h;
   }
   // 今の卓が見える所へ（前の横の位置から・はみ出す時だけ真ん中へ寄せる）
@@ -1972,7 +1985,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   const mbOk = () => !shut() && !closingOn() && !writeBlocked();
   const mbTie = (m) => m.taken === true || m.left === true || m.me === true; // v7.1 §3（12-02）：自分につないだ行も［つながりを外して消す］（［変える］を外したので、外せないと消せない）
   function mbOffText(m) {
-    let t = offText(m.name, memberUse(mb.mm.room, mb.mm.sts, m.member_id), { verb: '消す', unlink: mbTie(m), room: !LG });
+    let t = offText(m.name, memberUse(mb.mm.room, mb.mm.sts, m.member_id, mb.mm.ends), { verb: '消す', unlink: mbTie(m), room: !LG });
     if (!LG && table && (lastSeats() || []).includes(m.member_id)) t += '次の半荘は人を選び直します。'; // §1-4 任意3
     return t;
   }
@@ -2023,7 +2036,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     const got = await poolMap(live, (l) => readLeague(rid, l.league_id, null), { isSeatBusy: (x) => !!x && !!x.data && seatBusy(x.data) }); // 4l
     if (dead || !mb || mb.seq !== seq) return;
     if (got.some((x) => !x || x.error || !x.data || x.data.ok !== true || !x.data.st)) { mb.mm = { err: true }; meDraw(); return; }
-    mb.mm = { room: d.st, sts: got.map((x) => x.data.st) };
+    mb.mm = { room: d.st, sts: got.map((x) => x.data.st), ends: got.map((x) => !!(x.data.league && x.data.league.ended_at)) }; // LEAGUE-SHUURYOU §5
     meDraw();
   }
   async function mbSend(mid, kind, ops) {
@@ -2098,7 +2111,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
   /* ID-JIDOU-NASHI（id_jidou_nashi_sadame v4.1 §2・12-05 夜 司さん「戻らずに名前入力やないか？／終えた部屋に入れんのやないんか？／こんな画面いるか？」）：
    * 帯は開いている部屋だけ（VIEW・終えた部屋・shut() では mj_link_me を呼ばず描かない・await の後でも見直す）。
    * 名を押す→「「○○」はあなたですか？［はい］［戻る］」・［いない］→名の一覧は残し［いない］の所が「名前」の欄＋［足して、これは私］。
-   * 足す＝meNew と同じ確かめ・ops は member_add＋member_link だけ（今のつながりを黙って外さない）・p_none は送らない（倉庫の p_none・stamp は古い画面のため）。 */
+   * 足す＝meNew と同じ確かめ・ops は member_add＋member_link だけ（今のつながりを黙って外さない）・p_none は［×］だけが送る（v5.0 V3＝1対局1回・倉庫に覚える・始めた本人には倉庫が none を返す V0）。 */
   function tgOff() { tg.ask = null; tg.conf = null; tg.none = false; tg.typed = ''; } // 終えた・つながった＝帯を消す
   function tgTake(res, again) {
     const v = linkView(res);
@@ -2129,6 +2142,18 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     else tg.msg = errText(r || { err: 'net' }, 'write');
     rerender();
   }
+  async function tgNone() { // v5.0 V3：帯の右の［×］＝この中にいない＝倉庫に覚えて、この部屋ではもう出さない（どの端末でも）
+    if (tg.busy || meBusy || dead || shut() || !tg.ask || tg.conf) return; // 帯の釦と同じ押せない形（［登録］を送っている間も押さない）
+    tg.busy = true; tg.msg = null; rerender();
+    let r;
+    try { r = await rpc('mj_link_me', { p_room: rid, p_member: null, p_none: true, p_stamp: tg.ask.stamp || null }); } catch { r = { ok: false, err: 'net' }; }
+    tg.busy = false;
+    if (dead) return;
+    if (shut()) { tgOff(); rerender(); return; }
+    if (r && r.ok === true) { tgOff(); tg.msg = null; }
+    else tg.msg = !r || ['net', 'offline'].includes(r.err) ? 'つながりませんでした。もう一度押してください' : errText(r, 'write'); // 電波＝押し直し・他（busy・mj_session 等）＝今の字
+    rerender();
+  }
   function tgAdd() { // §2-3：meNew と同じ確かめ（1〜20字・同じ字・押し直しは同じ id）
     if (tg.busy || meBusy || dead || !meOk() || myMember()) return;
     const nm = (tg.typed || '').trim(), key = nameKey(nm);
@@ -2149,7 +2174,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
         h += '<div class="r-white r-tg" id="rAsk"><span id="rAskQ">「' + esc(tg.conf.name) + '」はあなたですか？</span><div class="chips">' /* 12-05 司さん「縦で高さ取りすぎ」＝横並び */
           + '<button id="rAskYes"' + dis + '><span>はい</span></button><button id="rAskBack"' + dis + '><span>戻る</span></button></div></div>';
       } else {
-        h += '<div class="r-white r-tg" id="rAsk"><span>この中にあなたはいますか？</span><div class="chips" id="rAskList">'
+        h += '<div class="r-white r-tg" id="rAsk"><div class="r-tg-head"><span>この中にあなたはいますか？</span><button class="btn-s r-tg-x" id="rAskX" aria-label="この中にいない"' + dis + '>×</button></div><div class="chips" id="rAskList">'
           + tg.ask.names.map((m) => '<button data-ask="' + esc(m.member_id) + '"' + dis + '><span>' + esc(m.name) + '</span></button>').join('')
           + '</div>' // 12-05 司さん「いないを除けて名前入力して登録する所を最初からおいて」
           + '<label class="r-in" id="rAskIn"><span>名前</span><input id="rAskName" maxlength="20" autocomplete="off" value="' + esc(tg.typed || '') + '"></label>'
@@ -2168,6 +2193,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     if (q('#rAskBack')) q('#rAskBack').onclick = () => { if (tg.busy) return; tg.conf = null; rerender(); }; // 戻るは何も送らない
     if (q('#rAskName')) { const ip = q('#rAskName'); ip.oninput = () => { tg.typed = ip.value; }; ip.onkeydown = (e) => { if (e.key === 'Enter') tgAdd(); }; if (tg.focus) { ip.focus(); try { ip.setSelectionRange(ip.value.length, ip.value.length); } catch { /* 選べなくても打てる */ } } }
     if (q('#rAskAdd')) q('#rAskAdd').onclick = () => tgAdd();
+    if (q('#rAskX')) q('#rAskX').onclick = () => tgNone(); // v5.0 V3
   }
   function mePick(mid) {
     const x = st.members.find((m) => m.member_id === mid && m.active);
@@ -2669,7 +2695,7 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
       : '<button class="btn btn-main" id="sClose"' + cz + bz + '>' + endW(d.sid, label) + '</button>');
     let h = top;
     if (last) {
-      const endAt = lgEndSid(d.sid) ? ' にこの日を終了' : ' に対局終了'; // L：リーグの日は［対局終了］の字を出さない
+      const endAt = lgEndSid(d.sid) ? ' に中断' : ' に対局終了'; // LEAGUE-SHUURYOU §1 // L：リーグの日は［対局終了］の字を出さない
       if (lastMissing.length) h += '<div class="r-red"><b>' + hm(last.at) + endAt + '（入っていない物 ' + lastMissing.length + '件のまま・額は出しません）</b></div>';
       else h += '<div class="r-white">' + hm(last.at) + endAt + '</div>';
     }
@@ -2894,7 +2920,14 @@ export function mountRoom(el, { me, room, showShare, bar, page: first, relogin, 
     // L1alt §2（司さん 12-04）：［＋卓］はいつも主の卓（rules_alt の在る日でも 4人／3人 を選ばせない・今在る alt の卓はそのまま見せて計算する）
     if (q('#rTakuAdd')) q('#rTakuAdd').onclick = () => { if (writeBlocked()) return; addTaku(false); };
     if (q('#rTochu')) q('#rTochu').onclick = () => { page = 'tochu'; render(); };
-    if (q('#rTkMore')) q('#rTkMore').onclick = () => { if (!table) return; const hd = tableChain(st, table.table_id)[0]; takuMenu = takuMenu === hd ? null : hd; takuDel = null; render(); }; // NEXT2 §3
+    if (q('#rShareTop')) q('#rShareTop').onclick = async () => { // SHARE v2.1 §2-4：2度押しは1回（押している間は止める）
+      if (shareWait) return;
+      shareWait = true; shareMsg = null; render();
+      let m = null;
+      try { m = await onShare(); } finally { shareWait = false; }
+      if (dead) return;
+      shareMsg = m || null; render();
+    };
     if (q('#rNext')) q('#rNext').onclick = () => { if (!writeBlocked()) nextPick(); }; // 5w §3［次の対局へ］
     if (q('#rTkDel')) q('#rTkDel').onclick = () => { if (!table || writeBlocked()) return; const hd = tableChain(st, table.table_id)[0]; if (chainPts(hd)) { takuDel = hd; render(); return; } takuVoid(hd, true); };
     if (q('#rTkDel2')) q('#rTkDel2').onclick = () => { if (takuDel) takuVoid(takuDel, true); };

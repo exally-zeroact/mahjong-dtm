@@ -47,7 +47,7 @@ ok('素点は ±2,000,000,000（A18 機械の限界）', CELL_MAX === 2e9);
 ok('消えた供託は 2,000,000,000 まで（A18）', LOST_MAX === 2e9);
 ok('チップ・祝儀は ±999', EXTRA_MAX === 999);
 ok('1つの組は30個まで', OPS_MAX === 30);
-ok('op は33個（B1 で table_seats を足した・2c-2a2 の直す op 6個・2c-2b の人の op 5個・2c-2c の部屋の op 4個・2c-2d1 のリーグの op 3個・段C の room_share・room_close を足した・2c-3c’ で yakitori_set を外した・C4 で table_rules を足した・A29 で yaki_set を足した・mochi で mochi_rate を足した・4k で mochi_chip を足した・5w で table_next を足した・5x で league_delete を足した・ID-TSUNAGU で member_invite を足した）', OP_NAMES.length === 40 && J([...OP_NAMES].sort()) === J(['account_remove', 'cell_set', 'extra_add', 'extra_set', 'hanchan_order', 'hanchan_seats', 'hanchan_start', 'hanchan_unvoid', 'hanchan_void', 'kyotaku_set', 'league_create', 'league_delete', 'league_owner_set', 'league_save', 'member_active', 'member_add', 'member_invite', 'member_link', 'member_relink', 'member_rename', 'member_unlink', 'mochi_chip', 'mochi_rate', 'role_set', 'room_close', 'room_delete', 'room_leave', 'room_secret', 'room_share', 'room_undelete', 'session_add', 'session_edit', 'settle_snap', 'table_add', 'table_edit', 'table_next', 'table_rules', 'table_seats', 'tobi_set', 'yaki_set']), J(OP_NAMES));
+ok('op は33個（B1 で table_seats を足した・2c-2a2 の直す op 6個・2c-2b の人の op 5個・2c-2c の部屋の op 4個・2c-2d1 のリーグの op 3個・段C の room_share・room_close を足した・2c-3c’ で yakitori_set を外した・C4 で table_rules を足した・A29 で yaki_set を足した・mochi で mochi_rate を足した・4k で mochi_chip を足した・5w で table_next を足した・5x で league_delete を足した・ID-TSUNAGU で member_invite を足した・LEAGUE-SHUURYOU で league_end を足した）', OP_NAMES.length === 41 && J([...OP_NAMES].sort()) === J(['account_remove', 'cell_set', 'extra_add', 'extra_set', 'hanchan_order', 'hanchan_seats', 'hanchan_start', 'hanchan_unvoid', 'hanchan_void', 'kyotaku_set', 'league_create', 'league_delete', 'league_end', 'league_owner_set', 'league_save', 'member_active', 'member_add', 'member_invite', 'member_link', 'member_relink', 'member_rename', 'member_unlink', 'mochi_chip', 'mochi_rate', 'role_set', 'room_close', 'room_delete', 'room_leave', 'room_secret', 'room_share', 'room_undelete', 'session_add', 'session_edit', 'settle_snap', 'table_add', 'table_edit', 'table_next', 'table_rules', 'table_seats', 'tobi_set', 'yaki_set']), J(OP_NAMES));
 
 console.log('■ 範囲の端の表（tests/fixtures/write-cases.json＝倉庫の試験と同じ表）');
 {
@@ -616,7 +616,7 @@ console.log('■ ③-0 境目の門（roomGate＝部屋ごとに1回・newer／r
   const bad = clone(st); bad.tables[0].rules.zzz = 1; const keepB = J(bad);
   let all = true;
   for (const name of OP_NAMES) { const r = applyOps(bad, [{ op: name }]); if (r.ok || r.res.err !== 'newer' || r.state !== bad || r.idx !== 0) all = false; }
-  ok('newer の部屋へ ' + OP_NAMES.length + ' の op 全部 → 何も当たらない（{ok:false, idx:0, res:{err:newer}, state}）', all && J(bad) === keepB && OP_NAMES.length === 40);
+  ok('newer の部屋へ ' + OP_NAMES.length + ' の op 全部 → 何も当たらない（{ok:false, idx:0, res:{err:newer}, state}）', all && J(bad) === keepB && OP_NAMES.length === 41);
   ok('opts.roomRules に知らない鍵 → newer で組ごと止まる', applyOps(st, [{ op: 'member_add', member_id: 'm9', name: '新' }], { roomRules: { ...rules, zzz: 1 } }).res.err === 'newer');
   ok('opts に roomRules が無ければ部屋の判じは飛ばす（st.rules の知らない鍵は今の table_add の bad）', (() => { const x = clone(st); x.rules = { ...rules, zzz: 1 }; const r = applyOps(x, [{ op: 'table_add', table_id: 'tz', session_id: 's1', label: '卓9' }]); return !r.ok && r.res.err === 'bad'; })());
   ok('tobiSetOp は opts を applyOps へ渡す（roomRules が newer なら試し当てが当たらない）', (() => { const h = st.hanchans[0]; const ops = [{ op: 'cell_set', hanchan_id: h.hanchan_id, seat: 0, value: h.cells[0] + 100, base_version: h.cell_ver[0] }]; const a = tobiSetOp(st, ops, h.hanchan_id, h.tobi_to); const b = tobiSetOp(st, ops, h.hanchan_id, h.tobi_to, { roomRules: { ...rules, zzz: 1 } }); return a === null && b === null; })());
@@ -945,7 +945,7 @@ console.log('■ 2c-2c 部屋の op 4つ（正本＝408f091 の mj_write ①・m
   const s0 = applyOps(emptyState(), [{ op: 'member_add', member_id: 'p1', name: '一' }]).state; const keep = J(s0);
   const D = (ops, o = {}) => applyOps(s0, ops, { now: NOW, direct: true, role: 'owner', reauthAt: NS, ...o });
   const E = (r) => (r.ok ? 'ok' : r.res.err + (r.res.at ? '@' + r.res.at : '') + (r.res.need ? ':' + r.res.need : '') + '#' + r.res.i);
-  const H = 'a'.repeat(64), MA = { op: 'member_add', member_id: 'p9', name: '九' }, RS = (pass, url_token_hash) => ({ op: 'room_secret', pass, url_token_hash });
+  const H = 'a'.repeat(64), T = 'b'.repeat(32), MA = { op: 'member_add', member_id: 'p9', name: '九' }, RS = (pass, url_token_hash) => ({ op: 'room_secret', pass, url_token_hash });
   ok('部屋の op 4つは PERSON_OPS に入る・WHO/RE は mj_ops の字', ['room_leave', 'room_delete', 'room_undelete', 'room_secret'].every((n) => PERSON_OPS.includes(n)) && J([WHO.room_leave, WHO.room_secret, WHO.room_delete, WHO.room_undelete]) === J(['self', 'kan', 'owner', 'owner_or_kan']) && J([RE.room_leave, RE.room_secret, RE.room_delete, RE.room_undelete]) === J(['no', 'no', 'no', 'no']));
   const cases = [
     ['① 組に1つ：前の op の知らない鍵が先 → bad@x#0', [{ ...MA, x: 1 }, { op: 'room_leave' }], {}, 'bad@x#0'],
@@ -978,13 +978,15 @@ console.log('■ 2c-2c 部屋の op 4つ（正本＝408f091 の mj_write ①・m
     ['room_secret hash 大文字 → bad@url_token_hash', [RS('2741', 'A'.repeat(64))], {}, 'bad@url_token_hash#0'],
     ['room_secret hash 63字 → bad@url_token_hash', [RS('2741', 'a'.repeat(63))], {}, 'bad@url_token_hash#0'],
     ['room_secret hash 無し → bad@url_token_hash', [{ op: 'room_secret', pass: '2741' }], {}, 'bad@url_token_hash#0'],
-    ['段C room_share 正しい（owner・入り直し無し＝re no）→ ok', [{ op: 'room_share', name: '週1の会', pass: '2741', url_token_hash: H }], { reauthAt: undefined }, 'ok'],
-    ["段C ③' room_share を kan → mj_role:owner", [{ op: 'room_share', name: '週1の会', pass: '2741', url_token_hash: H }], { role: 'kan' }, 'mj_role:owner#0'],
-    ['段C room_share 名前が空白だけ → bad@name', [{ op: 'room_share', name: '　 ', pass: '2741', url_token_hash: H }], {}, 'bad@name#0'],
-    ['段C room_share 名前41字 → bad@name', [{ op: 'room_share', name: 'あ'.repeat(41), pass: '2741', url_token_hash: H }], {}, 'bad@name#0'],
-    ['段C room_share pass 英字 → bad@pass', [{ op: 'room_share', name: '週1の会', pass: 'abcd', url_token_hash: H }], {}, 'bad@pass#0'],
+    ['段C room_share 正しい（owner・入り直し無し＝re no）→ ok', [{ op: 'room_share', name: '週1の会', pass: '2741', url_token_hash: H, url_token: T }], { reauthAt: undefined }, 'ok'],
+    ["段C ③' room_share を kan → mj_role:owner", [{ op: 'room_share', name: '週1の会', pass: '2741', url_token_hash: H, url_token: T }], { role: 'kan' }, 'mj_role:owner#0'],
+    ['段C room_share 名前が空白だけ → bad@name', [{ op: 'room_share', name: '　 ', pass: '2741', url_token_hash: H, url_token: T }], {}, 'bad@name#0'],
+    ['段C room_share 名前41字 → bad@name', [{ op: 'room_share', name: 'あ'.repeat(41), pass: '2741', url_token_hash: H, url_token: T }], {}, 'bad@name#0'],
+    ['段C room_share pass 英字 → bad@pass', [{ op: 'room_share', name: '週1の会', pass: 'abcd', url_token_hash: H, url_token: T }], {}, 'bad@pass#0'],
     ['段C room_share hash 無し → bad@url_token_hash', [{ op: 'room_share', name: '週1の会', pass: '2741' }], {}, 'bad@url_token_hash#0'],
-    ['段C ① 組に1つ：[room_share, member_add] → bad@op#0', [{ op: 'room_share', name: '週1の会', pass: '2741', url_token_hash: H }, MA], {}, 'bad@op#0'],
+    ['SHARE room_share url_token 無し → bad@url_token', [{ op: 'room_share', name: '週1の会', pass: '2741', url_token_hash: H }], {}, 'bad@url_token#0'],
+    ['SHARE room_share url_token が base64url 43字 → bad@url_token', [{ op: 'room_share', name: '週1の会', pass: '2741', url_token_hash: H, url_token: 'A'.repeat(43) }], {}, 'bad@url_token#0'],
+    ['段C ① 組に1つ：[room_share, member_add] → bad@op#0', [{ op: 'room_share', name: '週1の会', pass: '2741', url_token_hash: H, url_token: T }, MA], {}, 'bad@op#0'],
     ['段C room_close（owner・入り直し済み）→ ok', [{ op: 'room_close' }], {}, 'ok'],
     ["段C ③'' A31：room_close 入り直し無し → ok", [{ op: 'room_close' }], { reauthAt: undefined }, 'ok'],
     ["段C ③' room_close を kan → mj_role:owner", [{ op: 'room_close' }], { role: 'kan' }, 'mj_role:owner#0'],
@@ -1005,9 +1007,9 @@ console.log("■ 2c-2d1 リーグの op 3つ・③' は who_league が same か 
     J(KEYS_OF('league_create')) === J(['league_id', 'name', 'date_from', 'date_to', 'rank_by', 'min_games', 'players_main', 'rules', 'rules_alt']) &&
     J(KEYS_OF('league_save')) === J(['league_id', 'base_version', 'name', 'date_from', 'date_to', 'rank_by', 'min_games', 'rules', 'rules_alt']) &&
     J(KEYS_OF('league_owner_set')) === J(['league_id']));
-  ok('リーグの op は PERSON_OPS（direct）・WHO＝kan/none/owner/none・RE＝no×4（A31・5x league_delete）', LEAGUE_OPS.every((n) => PERSON_OPS.includes(n)) && J(LEAGUE_OPS.map((n) => WHO[n])) === J(['kan', 'none', 'owner', 'none']) && J(LEAGUE_OPS.map((n) => RE[n])) === J(['no', 'no', 'no', 'no']));
+  ok('リーグの op は PERSON_OPS（direct）・WHO＝kan/none/owner/none/none・RE＝no×5（A31・5x league_delete・LEAGUE-SHUURYOU league_end）', LEAGUE_OPS.every((n) => PERSON_OPS.includes(n)) && J(LEAGUE_OPS.map((n) => WHO[n])) === J(['kan', 'none', 'owner', 'none', 'none']) && J(LEAGUE_OPS.map((n) => RE[n])) === J(['no', 'no', 'no', 'no', 'no']));
   const SKIP = OP_NAMES.filter((n) => !ROLE_AT_GATE(n)).sort();
-  ok("③' を飛ばす op＝12（session_add・session_edit・table_add・table_edit・table_seats・table_next（5w）・table_rules（A35）・hanchan_seats・member_rename・member_active・league_save・league_delete（5x））", J(SKIP) === J(['hanchan_seats', 'league_delete', 'league_save', 'member_active', 'member_rename', 'session_add', 'session_edit', 'table_add', 'table_edit', 'table_next', 'table_rules', 'table_seats']), J(SKIP));
+  ok("③' を飛ばす op＝13（league_end（LEAGUE-SHUURYOU）・session_add・session_edit・table_add・table_edit・table_seats・table_next（5w）・table_rules（A35）・hanchan_seats・member_rename・member_active・league_save・league_delete（5x））", J(SKIP) === J(['hanchan_seats', 'league_delete', 'league_end', 'league_save', 'member_active', 'member_rename', 'session_add', 'session_edit', 'table_add', 'table_edit', 'table_next', 'table_rules', 'table_seats']), J(SKIP));
   const LC = { op: 'league_create', league_id: L1, name: 'リーグ', date_from: '2026-11-01', date_to: null, rank_by: 'pt', min_games: 0, players_main: 4, rules: {}, rules_alt: null };
   const cases = [
     ["league_save を nyu（who_plain none）→ ③' で止めない＝ok（L は倉庫だけ）", [{ op: 'league_save', league_id: L1, base_version: 1 }], { role: 'nyu' }, 'ok'],

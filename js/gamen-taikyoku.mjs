@@ -89,6 +89,11 @@ async function goRules(kind) {
   rulesCtl = mountRules($('cRules'), { rules: st.memory[c] || { ...defaultRules(n), rate: 100, ...(c === '4y' ? { yon3: true } : {}) }, readOnly: false, memory, onBad: memo, sp: $('cKpSp') });
   reread = false;
 }
+// SHARE v2.1 §1-3：作る部屋（shared）は url_token の平文も倉庫へ＝持ち主の2台目・入った人の端末でも［共有］で URL と QR が出る（本番前 taiketsu 12-05 止め S1）。部屋なし（solo）は hash だけ（［共有］の room_share で初めて置く）
+async function createSecrets(name, token) {
+  const h = await tokenHash(token);
+  return name === null ? { url_token_hash: h } : { url_token_hash: h, url_token: token };
+}
 async function doCreate() {
   const btn = $('btnCreate');
   $('cErr').textContent = '';
@@ -109,7 +114,7 @@ async function doCreate() {
   try { p = JSON.parse(localStorage.getItem(PENDING()) || 'null'); } catch { p = null; }
   if (!p || p.bodyH !== bodyH) { p = { op_id: uuid(), token: newToken(), bodyH }; localStorage.setItem(PENDING(), JSON.stringify(p)); }
   busy(btn, true);
-  const res = await rpc('mj_room_create', { p_op_id: p.op_id, p_name: name, p_pass: pass, p_rules: rules, p_secrets: { url_token_hash: await tokenHash(p.token) } });
+  const res = await rpc('mj_room_create', { p_op_id: p.op_id, p_name: name, p_pass: pass, p_rules: rules, p_secrets: await createSecrets(name, p.token) });
   busy(btn, false);
   if (!res.ok) {
     if (res.err === 'mj_session') { relogin(doCreate); return; }
@@ -130,16 +135,17 @@ async function doCreate() {
 }
 /* 部屋なし＝作った画面を出さずにそのまま対局へ／部屋＝部屋ができた画面 */
 function made(room, pass) { if (room.kind === 'solo') openRoom(room.room_id); else showMade(room, pass); }
-/* pass あり＝作った直後（‹ ルール設定・［この設定で対局を始める］）／pass なし＝対局の［ルール］の下から（‹ 対局・［対局に戻る］） */
-function showMade(room, pass) {
+/* pass あり＝作った直後（‹ ルール設定・［この設定で対局を始める］）／pass なし＝対局の［ルール］の下から（‹ 対局・［対局に戻る］）。title＝SHARE §2-3 の［共有］から（題「共有」） */
+function showMade(room, pass, title) {
+  leaveRoom(); // SHARE v2.1：部屋の頁から［共有］で来た時、部屋の頁の読み・描き直しを止める（止めないと題が「対局」に戻る）。［対局に戻る］で openRoom が開き直す
   $('mName').textContent = room.name || '';
   $('mPass').textContent = pass ? 'パス ' + '●'.repeat(Math.min(pass.length, 12)) + '（作った時に打った物）' : 'パスは作った時に打った物';
+  $('mPass').hidden = room.from_share === true; // SHARE §2-3：［共有］で shared にした部屋は誰もパスを打っていない＝パスの行を出さない
   const url = room.token ? roomUrl(room.token) : '';
-  $('mUrl').textContent = url;
+  $('mUrl').textContent = url || 'URL と QR は部屋を作った端末で出せます'; // SHARE §2-3：URL の元が無い（古い部屋を別の端末で）＝1行
   $('mQr').innerHTML = url ? qrSvg(url) : '';
   $('mQr').hidden = !url;
-  $('mQr').classList.remove('qr-big');
-  for (const id of ['btnCopy', 'btnQr']) $(id).hidden = !url;
+  $('btnCopy').hidden = !url; // SHARE v2.2（12-05 司さん「QR は見えとるのに［QRを見せる］いらん・中央に［URLを送る］だけ」）＝QR は初めから・釦は1つ
   $('btnCopy').textContent = 'URL を送る'; // 12-05 司さん「URL を送るで押したら LINE とかで送れるように（リーグでも一緒）」＝端末の共有・無い端末だけ写す
   $('btnCopy').onclick = async () => {
     if (navigator.share) {
@@ -149,12 +155,39 @@ function showMade(room, pass) {
     try { await navigator.clipboard.writeText(url); $('btnCopy').textContent = '写しました'; }
     catch { $('btnCopy').textContent = '写せませんでした（URL を長押し）'; }
   };
-  $('btnQr').textContent = 'QR を見せる';
-  $('btnQr').onclick = () => { const big = $('mQr').classList.toggle('qr-big'); $('btnQr').textContent = big ? 'QR を小さく' : 'QR を見せる'; };
   $('btnToRoom').textContent = pass ? 'この設定で対局を始める' : '対局に戻る';
   $('btnToRoom').onclick = () => openRoom(room.room_id);
   show('vMade');
-  bar(pass ? { back: 'ルール設定', onBack: () => show('vRules'), title: '部屋ができた' } : { back: '対局', onBack: () => openRoom(room.room_id), title: '部屋ができた' });
+  bar(pass ? { back: 'ルール設定', onBack: () => show('vRules'), title: '部屋ができた' } : { back: '対局', onBack: () => openRoom(room.room_id), title: title || '部屋ができた' });
+}
+/* ── SHARE v2.1 §2-4：部屋なしの［共有］（room_share）。控え PSHARE＝{op_id, token, name}＝電波で切れても同じ op_id で送り直す。返し＝部屋の頁に出す字（'' は出さない） ── */
+const PSHARE = (rid) => 'mj-pshare:' + me.id + ':' + rid;
+export const shareName = (d) => '対局 ' + d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+async function sharePass(token) { const h = await sha256Hex(token + ':p'); return String(parseInt(h.slice(0, 8), 16) % 10000).padStart(4, '0'); } // 人に見せない・送り直しで同じ
+async function doShare(room, again) {
+  const rid = room.room_id;
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(PSHARE(rid)) || 'null'); } catch { p = null; }
+  if (!p || typeof p.op_id !== 'string' || typeof p.token !== 'string' || !/^[0-9a-f]{32}$/.test(p.token) || typeof p.name !== 'string' || !p.name) {
+    p = { op_id: uuid(), token: newToken(), name: shareName(new Date()) };
+    localStorage.setItem(PSHARE(rid), JSON.stringify(p));
+  }
+  const res = await rpc('mj_write', { p_room_id: rid, p_op_id: p.op_id, p_ops: [{ op: 'room_share', name: p.name, pass: await sharePass(p.token), url_token: p.token, url_token_hash: await tokenHash(p.token) }] });
+  const e = res.err, at = res.at || res.what;
+  if (res.ok === true) {
+    localStorage.removeItem(PSHARE(rid));
+    const r0 = (Array.isArray(res.results) && res.results[0]) || {};
+    const patch = { kind: 'shared', name: p.name, token: p.token, from_share: true, ...(typeof r0.channel_key === 'string' && r0.channel_key ? { channel_key: r0.channel_key } : {}) };
+    Object.assign(room, patch);
+    showMade(patchRoom(me.id, rid, patch) || room, null, '共有');
+    return '';
+  }
+  if (e === 'net' || e === 'offline' || e === 'server' || !e) return 'つながりませんでした。もう一度押してください'; // PSHARE を残す＝同じ op_id
+  if (e === 'mj_session') { relogin(() => openRoom(rid)); return ''; } // 同じ人なら同じ控えで押し直せる
+  localStorage.removeItem(PSHARE(rid));
+  if (!again && (e === 'dup' || (e === 'bad' && at === 'url_token_hash' && res.reason === 'same'))) return doShare(room, true); // 新しい token・名で1回だけ
+  if (e === 'bad' && at === 'kind') { openRoom(rid); return ''; } // 他の端末で先に共有＝読み直して shared の形（§2-5）
+  return errText(res);
 }
 export function qrSvg(text) {
   if (!globalThis.qrcode) return '';
@@ -255,7 +288,8 @@ async function openRoom(roomId, note, lid) {
 /* 部屋の中へ渡す物。closedObi(on)＝終えた部屋の帯（on＝出す・false＝外す）・reopen(note)＝終えた後に読み専で開き直す */
 function roomOpts(room, share, note, lid) {
   const rid = room.room_id;
-  return { me, room, showShare: share, bar, relogin, note, ...(lid ? { league: { league_id: lid }, view: viewQ } : {}),
+  const onShare = room.kind === 'solo' ? (room.owner === true ? () => doShare(room) : null) : share ? () => showMade(room, null, '共有') : null; // SHARE v2.1 §2-1
+  return { me, room, showShare: share, onShare, bar, relogin, note, ...(lid ? { league: { league_id: lid }, view: viewQ } : {}),
     closedObi: (on) => { if (on) obi(CLOSED_OBI, 'warn'); else if ($('obi').textContent === CLOSED_OBI) obi(''); },
     reopen: (n) => openRoom(rid, n, lid) };
 }
@@ -294,7 +328,7 @@ function readRules(roomId, share0, seq, lid, room0) {
         if (room) share = room.kind !== 'solo' ? () => showMade(room, null) : null;
       }
       if (!room) { openRoom(roomId, undefined, lid); return; }
-      if (lid) saveLeagueInfo(me.id, lid, d);
+      if (lid) saveLeagueInfo(me.id, lid, d, roomId);
       mountRoom($('vRoom'), roomOpts(room, share, undefined, lid));
       return;
     }

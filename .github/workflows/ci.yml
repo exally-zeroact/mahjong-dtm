@@ -126,6 +126,10 @@ jobs:
         run: node tests/meibo.test.mjs
       - name: 人の部品の自己確認（lib をわざと壊して赤になるか）
         run: node tests/meibo.test.mjs --self-test
+      - name: リーグの送れていない点の帯（lib/league-out.mjs・LEAGUE-SHUURYOU §5）＝期待値（拾う範囲・続いているリーグは捨てさせない・送った印は確かめられません・消すのはそのリーグだけ）
+        run: node tests/league-out.test.mjs
+      - name: リーグの送れていない点の帯の自己確認（lib をわざと壊して赤になるか）
+        run: node tests/league-out.test.mjs --self-test
       - name: この端末で前に使った名前の並べ方（lib/name-hist.mjs・A33）＝期待値（直すは同じ枠・重ねない・古い名が無ければ足さない・key で当てる・消す・30 まで）
         run: node tests/name-hist.test.mjs
       - name: 前に使った名前の並べ方の自己確認（lib をわざと壊して赤になるか）
@@ -392,7 +396,7 @@ jobs:
           - { name: a11, script: tests/e2e/gamen_a11-e2e.cjs, yuka: 16 }
           - { name: a15g, script: tests/e2e/gamen_a15g-e2e.cjs, yuka: 20 }  # 4i solo は最初の読みの前に作らない・押して端末で作るのは known かつ（電波なしか30秒以内に読めた）時だけ（4i_sadame v6.1）+7
           - { name: a18, script: tests/e2e/gamen_a18-e2e.cjs, yuka: 6 }
-          - { name: 32b_yaki, script: tests/e2e/gamen_32b_yaki-e2e.cjs, yuka: 11 }  # A29：部屋のやきとりの ± 行の分は a29 へ
+          - { name: 32b_yaki, script: tests/e2e/gamen_32b_yaki-e2e.cjs, yuka: 13 }  # A29：部屋のやきとりの ± 行の分は a29 へ
           - { name: a29, script: tests/e2e/gamen_a29-e2e.cjs, yuka: 23 }  # A29 点の行の［焼鳥］釦（a29_yaki_sadame v1.1）
           - { name: tobi, script: tests/e2e/gamen_tobi-e2e.cjs, yuka: 10 }
           - { name: b1, script: tests/e2e/gamen_b1-e2e.cjs, yuka: 10 }
@@ -416,7 +420,8 @@ jobs:
           - { name: a30, script: tests/e2e/gamen_a30-e2e.cjs, yuka: 9 }  # A30 欄の字は全部 16px 以上（iPhone の拡大・司さん 11-29）
           - { name: mochi, script: tests/e2e/gamen_mochi-e2e.cjs, yuka: 10 }
           - { name: mm, script: tests/e2e/gamen_mm-e2e.cjs, yuka: 24 }  # MEIBO-merge 戦績の名前まとめ（meibo_merge_sadame v2.3 §4・§5）  # mochi v4.7 §4 対局前の得点の［▾］・欄・入れた後の3か所 / 4b +1 / 4c +1
-          - { name: id, script: tests/e2e/gamen_id-e2e.cjs, yuka: 19 }  # 12-05 TOUROKU＝19（［はい］［戻る］の横並びを足す）／ ID-JIDOU-NASHI v4.1 §4＝18（［ありません］の壊し3と終えた部屋の帯を外し・開いている部屋だけ・await の後の見直し・足しの ops・p_none・同じ字・つながった人・終えた合図・欄の字の9を足す）・ID-TSUNAGU 人はアドレスで持つ（id_tsunagu_sadame v4.1 §1・§2b・§3・§4）
+          - { name: id, script: tests/e2e/gamen_id-e2e.cjs, yuka: 22 }  # 12-05 TOUROKU＝19（［はい］［戻る］の横並びを足す）／ ID-JIDOU-NASHI v4.1 §4＝18（［ありません］の壊し3と終えた部屋の帯を外し・開いている部屋だけ・await の後の見直し・足しの ops・p_none・同じ字・つながった人・終えた合図・欄の字の9を足す）・ID-TSUNAGU 人はアドレスで持つ（id_tsunagu_sadame v4.1 §1・§2b・§3・§4）
+          - { name: share, script: tests/e2e/gamen_share-e2e.cjs, yuka: 21 }  # SHARE v2.1 部屋なしの［共有］（share_sadame v2.1 §4・S1〜S9＋S7b・§3 リーグ S10）
     name: 画面 ${{ matrix.name }}（webkit）
     steps:
       - uses: actions/checkout@v4

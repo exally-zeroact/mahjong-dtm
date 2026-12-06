@@ -71,11 +71,11 @@ const BAD = [
   ['パスがそろえて73 byte 以上', call(uid(), '甲', '㍿'.repeat(7), '{"players":4}', sec(hex())), 'bad', 'pass'],
   ['パスが null', call(uid(), '甲', null, '{"players":4}', sec(hex())), 'bad', 'pass'],
   ['秘密が null', call(uid(), '甲', PASS, '{"players":4}', null), 'bad', 'secrets'],
-  ['秘密が空の物', call(uid(), '甲', PASS, '{"players":4}', '{}'), 'bad', 'secrets'],
+  ['秘密が空の物', call(uid(), '甲', PASS, '{"players":4}', '{}'), 'bad', 'url_token_hash'],   // SHARE v2.1 §1-3：鍵は url_token_hash（必須）・url_token（任意）＝空は hash が無い
   ['秘密が2つ（前の合言葉）', call(uid(), '甲', PASS, '{"players":4}', JSON.stringify({ url_token_hash: hex(), admin_secret: 'Ab3dEf6hIj9kLm2P' })), 'bad', 'secrets'],
   ['秘密が3つ（前の形）', call(uid(), '甲', PASS, '{"players":4}', JSON.stringify({ url_token_hash: hex(), admin_secret: 'Ab3dEf6hIj9kLm2P', device_token_hash: hex() })), 'bad', 'secrets'],
   ['秘密が配列', call(uid(), '甲', PASS, '{"players":4}', '[1]'), 'bad', 'secrets'],
-  ['秘密の1つが別の名', call(uid(), '甲', PASS, '{"players":4}', JSON.stringify({ device_token_hash: hex() })), 'bad', 'url_token_hash'],
+  ['秘密の1つが別の名', call(uid(), '甲', PASS, '{"players":4}', JSON.stringify({ device_token_hash: hex() })), 'bad', 'secrets'],   // SHARE v2.1 §1-3：知らない鍵は secrets
   ['url が hex でない', call(uid(), '甲', PASS, '{"players":4}', sec('g'.repeat(64))), 'bad', 'url_token_hash'],
   ['url が大文字の hex', call(uid(), '甲', PASS, '{"players":4}', sec(hex().toUpperCase())), 'bad', 'url_token_hash'],
   ['url が63字', call(uid(), '甲', PASS, '{"players":4}', sec(hex().slice(1))), 'bad', 'url_token_hash'],
@@ -331,8 +331,8 @@ if (out) {
   /* ⑨ */
   const fn = (out.funcs || []);
   const fc = fn.find((x) => x.name === 'mj_room_create');   // 段2c-1 から public.mj_* は3本（mj_room_join は room-join.live ⑮・mj_write は write.live ⓪）
-  ok('⑨ public.mj_* に mj_room_create が1本（全部で create・join・write・my_rooms・read・my_rules・account・rt_ok の8本＝段C・2d・A14・C2-1 §1b・P-e）', fn.filter((x) => x.name === 'mj_room_create').length === 1
-    && fn.map((x) => x.name).sort().join(',') === 'mj_account,mj_my_names,mj_my_rooms,mj_my_rules,mj_name_group,mj_read,mj_room_create,mj_room_join,mj_rt_ok,mj_write', JSON.stringify(fn.map((x) => x.name)));
+  ok('⑨ public.mj_* に mj_room_create が1本（全部で12本＝段C・2d・A14・C2-1 §1b・P-e・MEIBO-merge・ID の link_me と my_name）', fn.filter((x) => x.name === 'mj_room_create').length === 1
+    && fn.map((x) => x.name).sort().join(',') === 'mj_account,mj_link_me,mj_my_name,mj_my_names,mj_my_rooms,mj_my_rules,mj_name_group,mj_read,mj_room_create,mj_room_join,mj_rt_ok,mj_write', JSON.stringify(fn.map((x) => x.name)));
   ok('⑨ definer・search_path 空・authenticated に EXECUTE・anon と PUBLIC に無し', fc && fc.definer === true
     && JSON.stringify(fc.config) === JSON.stringify(['search_path=""']) && !fc.anon && fc.auth && !fc.public, JSON.stringify(fc));
   ok('⑨ 部屋の関数は客から呼べない', Number(out.priv_anon) === 0, String(out.priv_anon));

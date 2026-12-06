@@ -14,7 +14,8 @@
  * A32（a32_sadame v1.1・司さん 11-29「消す押したらすぐ消せやぼけ」）：確かめの［消す］でその場でカードを出さない・送りは裏・電波やログイン切れは黙って印を残し開いた時と online で送り直す（途中の字・［もう一度］・ログインは出さない）。
  */
 import { currentUser, showLogin, logout, myRooms, patchRoom, rpc, errText, uuid, esc, $, sb, roomLabel, afterLogin } from './gamen-core.mjs';
-import { applyDel } from './heya-modosu.mjs'; // 消した一覧の印合わせ（帯は出さない）
+import { applyDel } from './heya-modosu.mjs';
+import * as LgOut from '../lib/league-out.mjs'; // LEAGUE-SHUURYOU §5：この端末に残ったリーグの送れていない点の帯（league.html と同じ部品） // 消した一覧の印合わせ（帯は出さない）
 import { cardCounts, migrateState, gateText, roomEnded } from '../lib/room-state.mjs';
 
 const md = (d) => (d ? Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) : '');
@@ -65,6 +66,8 @@ const doneNow = new Set(); // この頁で消した部屋＝どの読みが返�
 const inflight = new Set(); // uid:rid＝この頁で返し待ちの消す送り（同じ部屋を2本同時に送らない）
 const KEEP_DEL = new Set(['net', 'offline', 'busy', 'server', 'internal', 'mj_session', 'mj_reauth']); // A32 §2：印を残して黙る返し
 let curUid = null; // 今描いている人
+const H_FIRST = 3;
+let showAll = false; // ［ほか n 部屋］を押した後はこの頁の間は全部
 let repaint = () => {}; // 読み直さずに今の行で描き直す
 function pdelOf(uid, rid) { try { return localStorage.getItem(PDEL(uid, rid)); } catch { return null; } }
 const hideDel = (uid, rid) => !!(uid && pdelOf(uid, rid)); // A32 §1.2：印が在る部屋はカードを出さない（cardsOf の3つの道すべて）
@@ -138,6 +141,7 @@ const QUIET = 400;
 let quietTo = 0, quietSel = '';
 function onBox(ev) {
   if (quietSel && performance.now() < quietTo && ev.target.closest(quietSel)) { ev.preventDefault(); return; } // 3y
+  if (ev.target.closest('button[data-more]')) { ev.preventDefault(); showAll = true; repaint(); return; }
   const b = ev.target.closest('button[data-x]');
   if (!b || b.disabled || !curUid) return;
   ev.preventDefault();
@@ -147,8 +151,8 @@ function onBox(ev) {
   else if (k === 'go') { goDel(curUid, rid); quietTo = performance.now() + QUIET; quietSel = 'a.h-cont, .h-x'; }
 }
 
-const card = (rid, name, m, gate, own) => '<div class="h-card' + (own ? ' h-own' : '') + '" data-rid="' + esc(rid) + '"><a class="h-cont" href="/taikyoku.html?room=' + encodeURIComponent(rid) + '" data-rid="' + esc(rid) + '"><span class="h-l">続きの部屋</span><span class="h-r">' + esc(name) + '</span>' +
-  (m ? '<span class="h-m">' + esc(m) + '</span>' : '') + (gate ? '<span class="h-m h-gate">' + esc(gateText(gate)) + '</span>' : '') + '<span class="h-go">対局に戻る ›</span></a>' + xHtml(rid, name, own) + '</div>';
+const card = (rid, name, m, gate, own) => '<div class="h-card' + (own ? ' h-own' : '') + '" data-rid="' + esc(rid) + '"><a class="h-cont" href="/taikyoku.html?room=' + encodeURIComponent(rid) + '" data-rid="' + esc(rid) + '"><span class="h-txt"><span class="h-r">' + esc(name) + '</span>' +
+  (m ? '<span class="h-m">' + esc(m) + '</span>' : '') + (gate ? '<span class="h-m h-gate">' + esc(gateText(gate)) + '</span>' : '') + '</span><span class="h-go">再開</span></a>' + xHtml(rid, name, own) + '</div>';
 /* 端末の写しから（倉庫の行が無いカード）＝今までの字のまま */
 function localCard(uid, r) {
   const lt = lastTable(uid, r.room_id);
@@ -191,12 +195,28 @@ async function readAll(seq, onPage, deleted) {
 }
 function paint(list, band) {
   const box = $('tsuzuki'), b = $('hBand');
-  box.innerHTML = list.join('');
+  // LGFIX v4 F6（12-06 司さん「どんだけごちゃごちゃにしたいんど」）：続きの部屋は白い1枚の一覧・題は1回・初めは新しい順に3部屋・残りは［ほか n 部屋］で開く
+  const more = list.length - H_FIRST;
+  box.innerHTML = list.length ? '<p class="h-conts-t">続きの部屋</p>' + list.map((h, i) => (i >= H_FIRST && !showAll ? h.replace('<div class="h-card', '<div hidden class="h-card') : h)).join('') +
+    (more > 0 && !showAll ? '<button type="button" class="h-more" data-more="1">ほか ' + more + ' 部屋</button>' : '') : '';
   box.hidden = !list.length;
   b.hidden = !band;
   box.onclick = onBox;
   const shown = new Set([...box.querySelectorAll('.h-card')].map((c) => c.dataset.rid));
   for (const [rid, s] of ui) if (!shown.has(rid) && !s.busy) ui.delete(rid); // カードが無くなった＝確かめ・字を捨てる
+}
+
+/* LEAGUE-SHUURYOU §5（v5 止め2・v5.1 止め4）：この端末に残ったリーグの並び＝リーグごとに赤い帯・［開く］（rid が分かる時）・［この端末の分を捨てる］（終えた・取り消した・先頭が止まった時だけ）。読みを待たずに出す */
+let outAsk = null;
+function paintOut(uid) {
+  const box = $('hLgOut');
+  if (!box) return;
+  const items = uid ? LgOut.scan(uid, localStorage) : [];
+  if (outAsk && !items.some((it) => it.lid === outAsk && it.canDrop)) outAsk = null;
+  box.innerHTML = items.map((it) => LgOut.bandHtml(it, esc, outAsk)).join('');
+  for (const b of box.querySelectorAll('[data-lgdrop]')) b.onclick = () => { outAsk = b.dataset.lgdrop; paintOut(uid); };
+  for (const b of box.querySelectorAll('[data-lgno]')) b.onclick = () => { outAsk = null; paintOut(uid); };
+  for (const b of box.querySelectorAll('[data-lgdrop2]')) b.onclick = () => { LgOut.drop(uid, b.dataset.lgdrop2, localStorage); outAsk = null; paintOut(uid); };
 }
 
 let drawSeq = 0;
@@ -213,12 +233,13 @@ async function draw() {
   if (!u) {
     acct.innerHTML = '<button class="btn-s" type="button" id="btnIn">ログイン</button>';
     $('btnIn').onclick = () => showLogin(() => draw());
-    paint([], false);
+    paint([], false); outAsk = null; paintOut(null);
     return;
   }
   await afterLogin(u); // ID-TSUNAGU §1：名前が無いと確かめた時だけ名前の画面（決めるまで続きを描かない）
   if (seq !== drawSeq) return;
   resendAll(u.id); // A32 §3：開いた時に消す印を送り直す
+  paintOut(u.id); // LEAGUE-SHUURYOU §5
   acct.innerHTML = '<button class="btn-s" type="button" id="btnOut" title="' + esc(u.email) + '">ログアウト</button>';
   $('btnOut').onclick = async () => { await logout(); draw(); };
   $('hBandAgain').onclick = () => draw();

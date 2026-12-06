@@ -454,7 +454,7 @@ async function run(br, port) {
       ok('T9 need の無い mj_role は D1 の字のまま', et[5] === 'この操作は管か持ち主だけです（リーグの設定はそのリーグの L だけ）。', et[5]);
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
 
-    // T10 league.html の［このリーグで対局を始める］→ taikyoku.html?room=&league=（控えに部屋が無い端末でも開く）・終えた部屋には出さない
+    // T10（LGFIX v4 F2：点の無いリーグは今の釦のまま）league.html の［このリーグで対局を始める］→ taikyoku.html?room=&league=（控えに部屋が無い端末でも開く）・終えた部屋には出さない
     if (want('T10')) try { NM = 'T10';
       DB.clear(); // 一覧は u1 の入っている部屋の全部＝前の段の部屋を出さない
       mkRoom('ra'); mkLeague('ra', { league_id: LID, rules: LR4 });
@@ -618,9 +618,9 @@ const MUT = [
   { file: G, from: '  const keep = (k, v) => { if (!VIEW) save(k, v); };', to: '  const keep = (k, v) => { save(k, v); };', name: '5v S2 見るだけでも写し・並びを保存する（T15）', only: 'T15' },
   { file: G, from: '    if (VIEW) return; // 5v S2', to: '    if (false) return; //', name: '5v S2 見るだけでも並びを送る（T15）', only: 'T15' },
   { file: G, from: "return VIEW ? h.replace(/<button\\b[^>]*>[\\s\\S]*?<\\/button>/g, '') : h;", to: 'return h;', name: '5v S1 見るだけでも帯に釦（T15）', only: 'T15' },
-  { file: G, from: 'const shut = () => !!room.closed || VIEW;', to: 'const shut = () => !!room.closed;', name: '5v 見るだけでも入れる釦（T15）', only: 'T15' },
+  { file: G, from: 'const shut = () => !!room.closed || VIEW || lgEnded();', to: 'const shut = () => !!room.closed || lgEnded();', name: '5v 見るだけでも入れる釦（T15）', only: 'T15' },
   { file: G, from: "    if (ss.length < 2) return '';", to: "    return '';", name: '5v 日を選ぶ欄を出さない（T15）', only: 'T15' },
-  { file: G, from: "back: VIEW ? '戦績'", to: "back: false ? '戦績'", name: '5v ‹ 戦績 にしない（T15）', only: 'T15' },
+  { file: G, from: ": VIEW ? '戦績' : LG ? lgName : 'ホーム'", to: ": false ? '戦績' : LG ? lgName : 'ホーム'", name: '5v ‹ 戦績 にしない（T15）', only: 'T15' },
   { file: 'js/gamen-taikyoku.mjs', from: '  fitBar(); // 4j\n}', to: '}', name: '‹戻る の幅を題に合わせない（T14）', only: 'T14' },
   { file: G, from: "      if (cur && cur.session_id === sid && !cur.voided) { setTable(cur); return; }\n", to: '', name: '読み直しで選んだ卓を残さない（T2・T8）', only: 'T2,T8' },
   { file: G, from: "table_id: e.tid, seats: e.seats,", to: 'table_id: table.table_id, seats: e.seats,', name: '保存を開いた時の卓でなく今の卓へ（T8）', only: 'T8' },
@@ -628,7 +628,7 @@ const MUT = [
   { file: G, from: "      if (!nonL(t) && (none(ch) ||", to: '      if ((none(ch) ||', name: 'L でない人の1回目にも table_seats（T4）', only: 'T4' },
   { file: G, from: "picking = pickOf({ seats: preSeats() || [], only: !nonL(table) });", to: 'picking = pickOf({ seats: preSeats() || [], only: true });', name: 'L でない人の名前の列を「決める」だけにする（T4）', only: 'T4' },
   { file: G, from: "    const canAdd = isL() && !shut()", to: '    const canAdd = !room.closed', name: 'L でない人にも［＋卓］（T6）', only: 'T6' },
-  { file: G, from: "(lgGone() ? 'gone' : isL() ? null : 'wait')", to: "(lgGone() ? 'gone' : true ? null : 'wait')", name: 'L でない入も日を作る（T6）', only: 'T6' },
+  { file: G, from: "(lgGone() ? 'gone' : lgEnded() ? 'ended' : isL() ? null : 'wait')", to: "(lgGone() ? 'gone' : lgEnded() ? 'ended' : true ? null : 'wait')", name: 'L でない入も日を作る（T6）', only: 'T6' },
   { file: G, from: "    if (isAlt(table)) h +=", to: '    if (false) h +=', name: 'もう一方の卓の帯を出さない（T7）', only: 'T7' },
   { file: G, from: "(alt ? '<small>（' + esc(playersLabel(chainLast(t).rules)) + '）</small>' : '')", to: "''", name: '卓の名に（3人）を付けない（T7）', only: 'T7' },
   { file: G, from: "if (q('#rTakuAdd')) q('#rTakuAdd').onclick = () => { if (writeBlocked()) return; addTaku(false); };", to: "if (q('#rTakuAdd')) q('#rTakuAdd').onclick = () => { if (writeBlocked()) return; const d = dayOf(table.session_id); if (d && d.rules_alt) { const v = document.getElementById('rTaku'); if (!document.getElementById('rTakuPick')) v.insertAdjacentHTML('beforeend', '<div class=\"chips r-tk-pick\" id=\"rTakuPick\"><button type=\"button\" id=\"rTakuMain\">4人の卓</button></div>'); document.getElementById('rTakuMain').onclick = () => addTaku(false); return; } addTaku(false); };", name: 'L1alt takuPick を戻す（rules_alt の日は選びを出して足さない）（T7）', only: 'T7' },
@@ -640,13 +640,13 @@ const MUT = [
   { file: G, from: "st.tables.filter((t) => t.session_id === sid && !t.voided && !st.tables.some(", to: 'st.tables.filter((t) => t.session_id === sid && !st.tables.some(', name: '取り消した卓も並べる（T8）', only: 'T8' },
   { file: G, from: "rate: sc && sc.rules && sc.rules.rate !== undefined ? sc.rules.rate : null, league_id: LG }", to: 'rate: room.rules.rate, league_id: LG }', name: 'リーグの日の rate を部屋の値にする（T5）', only: 'T5' },
   { file: G, from: "if (d && d.ok === false && d.err === 'dup' && d.what === 'session') {", to: 'if (false) {', name: 'dup で読み直して開かない（T5）', only: 'T5' },
-  { file: G, from: "(lgGone() ? 'gone' : isL() ? null : 'wait')", to: "(lgGone() ? 'gone' : isL() ? ((lgInfo.league.date_to && today() > lgInfo.league.date_to) ? 'term' : null) : 'wait')", name: '5x 期間の門を戻す（T9）', only: 'T9' },
-  { file: G, from: "(lgGone() ? 'gone' : isL()", to: "(false ? 'gone' : isL()", name: '5x 消したリーグでも日を作る（T9）', only: 'T9' },
+  { file: G, from: "(lgGone() ? 'gone' : lgEnded() ? 'ended' : isL() ? null : 'wait')", to: "(lgGone() ? 'gone' : lgEnded() ? 'ended' : isL() ? ((lgInfo.league.date_to && today() > lgInfo.league.date_to) ? 'term' : null) : 'wait')", name: '5x 期間の門を戻す（T9）', only: 'T9' },
+  { file: G, from: "(lgGone() ? 'gone' : lgEnded()", to: "(false ? 'gone' : lgEnded()", name: '5x 消したリーグでも日を作る（T9）', only: 'T9' },
   { file: G, from: "if (lgGone()) h += '<div class=\"r-red\" id=\"rLgGone\">", to: "if (false) h += '<div class=\"r-red\" id=\"rLgGone\">", name: '5x 消したリーグの帯を出さない（T9）', only: 'T9' },
   { file: G, from: "p_what: 'league', p_args:", to: "p_what: 'room', p_args:", name: 'リーグの対局を room で読む（T10・T2）', only: 'T10,T2' },
   { file: G, from: "  const KEYR = LG ? 'mj-league:' + uid + ':' + LG : KEY(uid, rid);", to: '  const KEYR = KEY(uid, rid);', name: 'リーグの写しを部屋の鍵に置く（T10）', only: 'T10' },
   { file: G, from: "    if (!LG || !table) return '';", to: "    if (!table) return '';", name: 'ふつうの部屋にも卓の並び（T11）', only: 'T11' },
-  { file: 'js/gamen-league.mjs', from: "      if (!closed) h += '<div class=\"li li-sub lg-play\">", to: "      if (false) h += '<div class=\"li li-sub lg-play\">", name: 'リーグに［このリーグで対局を始める］を出さない（T10）', only: 'T10' },
+  { file: 'js/gamen-league.mjs', from: "else h += '<div class=\"li li-sub lg-play\"><a class=\"btn-s\" data-play=", to: "else h += '<div class=\"li li-sub lg-play\"><a class=\"btn-s\" data-playx=", name: 'リーグに［このリーグで対局を始める］を出さない（T10・点の無いリーグ＝LGFIX v4 F2）', only: 'T10' },
   { file: 'js/gamen-core.mjs', from: "if (at === 'alt') return 'この日はもう一方の卓を作れません';", to: "if (at === 'alt') return 'x';", name: 'bad alt の字を変える（T9）', only: 'T9' },
   { file: 'js/gamen-core.mjs', from: "if (e === 'dup' && at === 'session') return '';", to: '', name: 'リーグの日の dup に字を出す（T9）', only: 'T9' },
   { file: 'js/gamen-taikyoku.mjs', from: "if (!room && lid && room0) { // 控えに無い部屋", to: "if (false) { // 控えに無い部屋", name: '控えに無い部屋のリーグを今だけの形で開かない（T10＝控えに足すか開けない）', only: 'T10' },

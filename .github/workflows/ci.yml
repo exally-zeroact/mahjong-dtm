@@ -53,12 +53,12 @@ jobs:
         run: node tests/supa-config-matches-repo.test.mjs
       - name: 向き先の見張りの自己確認
         run: node tests/supa-config-matches-repo.test.mjs --self-test
-      - name: 本番へ運ぶ道具（scripts/hakobu.mjs）の自己確認（網を呼ばない・使い捨ての repo だけ・止まる組と11の壊しが全部赤になるか）
+      - name: 本番へ運ぶ道具（scripts/hakobu.mjs）の自己確認（網を呼ばない・使い捨ての repo だけ・止まる組と13の壊しが全部赤になるか）
         timeout-minutes: 10
         shell: bash
         run: |
           node scripts/hakobu.mjs --self-test | tee hakobu-self.out
-          sh scripts/ci-yuka.sh hakobu-self.out 52
+          sh scripts/ci-yuka.sh hakobu-self.out 63
 
       # ── 倉庫の設計図（部屋 mahjong）＝当てる前の門番と操作の表 ──────
       #   倉庫に本当に当てて CHECK が弾くかは tests/db-checks.live.mjs（鍵が要る＝手元・tests-no-ci.json）
@@ -98,6 +98,8 @@ jobs:
         run: node tests/seisan.test.mjs
       - name: mochi 対局前の得点と紙のレート（窓・鎖・精算・内訳・戦績・門）＝手で出した期待値（mochi_sadame v4.7 §2）
         run: node tests/mochi.test.mjs
+      - name: リーグの通しの精算（leagueSeisan・leagueBreakdown）と点が入ったか（leaguePlayed）＝手で出した期待値（LGFIX v4 F5・F2）
+        run: node tests/league-seisan.test.mjs
       - name: 4k 対局前のチップ・祝儀（枚×1枚の pt10 を対局前の得点に畳む・窓・精算・内訳・戦績・門）＝手で出した期待値（sw2_4k_mochichip_sadame v2 §2）
         run: node tests/mochichip.test.mjs
       - name: A29 やきとり（lib yakiPt・hanchanView・古い枚の止め）＝手で数えた正解表（a29_yaki_sadame v1.1 §6）
@@ -412,6 +414,7 @@ jobs:
           - { name: 3x, script: tests/e2e/gamen_3x-e2e.cjs, yuka: 6 }  # 3x 消した人と同じ名＝同じ人か訊く（3x_sadame v2 S1-S11）
           - { name: w2a, script: tests/e2e/gamen_w2a-e2e.cjs, yuka: 4 }
           - { name: l2, script: tests/e2e/gamen_l2-e2e.cjs, yuka: 37 }  # 5w：L7・L9 を書き直し・L12〜L15 を足して 37
+          - { name: l7, script: tests/e2e/gamen_l7-e2e.cjs, yuka: 44 }  # LEAGUE-SHUURYOU（定め v11.1 §8 L7 の画面の段）リーグを終える・結果の画面・終えた後の帯
           - { name: a25r, script: tests/e2e/gamen_a25r-e2e.cjs, yuka: 15 }  # A33 前に使った名前（a33_sadame v1.1）で +4
           - { name: 2b, script: tests/e2e/gamen_2b-e2e.cjs, yuka: 11 }
           - { name: pa, script: tests/e2e/gamen_pa-e2e.cjs, yuka: 6 }  # P-a ± は押した時に並びへ（pa_sadame v1.2 §3）

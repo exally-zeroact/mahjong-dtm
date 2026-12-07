@@ -1289,7 +1289,8 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     const inR = new Set(rows.flatMap((x) => Object.keys(x.by || {})));
     const people = inR.size ? v.people.filter((p) => inR.has(p.member_id)).concat([...inR].filter((m) => !v.people.some((p) => p.member_id === m)).map((m) => ({ member_id: m, name: nameOf(m) }))) : r.members.map((m) => v.people.find((p) => p.member_id === m) || { member_id: m, name: nameOf(m) });
     const total10 = Object.fromEntries(people.map((p) => p.member_id).map((m) => [m, rows.reduce((a, x) => (x.ok && !x.voided && x.by[m] && x.by[m].pt10 !== null ? a + x.by[m].pt10 : a), 0)]));
-    return { ...v, rows, people, total10 };
+    // TBLPPL（定め v1 §2・§3）：席の人（seatPeople＝今の卓の席）を列に足すのは今の回戦（番号が最後の回戦と同じ）だけ＝見るだけの過去の回戦はその回戦に出た人だけ
+    return { ...v, rows, people, total10, seatPeople: r.no === rs[rs.length - 1].no ? v.seatPeople : [] }; // ★=== で比べない（rounds() は呼ぶたびに作り直す・見るだけの r0 は render の rsV の要素）★
   }
   /* §5（v2.3 §1）半荘の名は次の3つだけで作る（「回目」「回」を番号に付ける所はここだけ＝試験の字の門）
    *   hanText(tid, hid, no)＝半荘の名。リーグの日＝(回戦が2つ以上なら「N回戦 」)＋回戦の中の M＋「回目」。でない日・hanPos が無い＝no（無ければ鎖の通し番号）＋「回目」・どれも無い＝null
@@ -1677,7 +1678,8 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
   }
   // 4c（sweep2）：半荘が0（取り消しだけ）の卓は v.people が対局前の得点などの行の順になる＝表の列を窓（seatWin）と同じ卓の席の順に（席に居ない人は今の順で後ろ）。画面だけ・お金の数は v のまま
   function tablePpl(v) {
-    if (v.rows.some((r) => !r.voided)) return v.people;
+    // TBLPPL（12-07 司さん）：3人→4人3打ち等で続きの卓に足した人（席に居て半荘がまだ）も列に出す＝窓・点の画面と同じ人数。足した列は「—」。画面だけ・お金の数は v のまま
+    if (v.rows.some((r) => !r.voided)) { const inP = new Set(v.people.map((p) => p.member_id)); return v.people.concat(v.seatPeople.filter((p) => !inP.has(p.member_id))); }
     const inP = new Map(v.people.map((p) => [p.member_id, p]));
     const out = v.seatPeople.filter((p) => inP.has(p.member_id)).map((p) => inP.get(p.member_id));
     for (const p of v.people) if (!out.includes(p)) out.push(p);
@@ -1708,8 +1710,9 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
       if (!r.ok && !r.voided) h += '<tr class="r-why"><td colspan="' + (ppl.length + 1) + '">' + esc(whyText(r)) + '</td></tr>';
     }
     // mochi §6-2 ②：計＝半荘の計＋対局前の得点（どちらも pt・画面だけで足す・lib の total10 には足さない）
-    const kei = (m) => { const t = v.total10[m]; return mo && Number.isSafeInteger(t) ? t + (mo[m] || 0) : t; };
-    h += '</tbody><tfoot><tr><th>計</th>' + ppl.map((p) => '<td><b class="' + sign(kei(p.member_id)) + '">' + fmtPt(kei(p.member_id)) + '</b></td>').join('') + '</tr></tfoot></table></div>';
+    // TBLPPL：total10 に居ない人（半荘がまだ）＝対局前の得点が在ればそれだけ・無ければ「—」（NaN を出さない）
+    const kei = (m) => { const t = v.total10[m] === undefined && mo && mo[m] ? 0 : v.total10[m]; return mo && Number.isSafeInteger(t) ? t + (mo[m] || 0) : t; };
+    h += '</tbody><tfoot><tr><th>計</th>' + ppl.map((p) => { const k = kei(p.member_id); return '<td>' + (k === undefined ? '<b class="zero">—</b>' : '<b class="' + sign(k) + '">' + fmtPt(k) + '</b>') + '</td>'; }).join('') + '</tr></tfoot></table></div>';
     if (liveN > 10) h += '<p class="r-hint">↑ 上へなぞると 1回・2回 が出る（計は動かない）</p>';
     return h;
   }

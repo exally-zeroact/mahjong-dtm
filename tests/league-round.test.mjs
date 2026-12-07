@@ -140,7 +140,9 @@ async function run(L, quiet) {
     const st = TK(K(mk([hs('h1', 't1', A4), hs('h2', 't1', A4), hs('h3', 't1', ['m1', 'm6', 'm7', 'm8']), hs('h4', 't1', B4)]), { h3: 2, h4: 2 }), 't1', 2);
     st.hanchans.find((h) => h.hanchan_id === 'h3').voided = true;
     eq('取り消しも自分の回戦・顔ぶれは取り消していない半荘', ids(L.rounds(st, 't1')), [[1, ['h1', 'h2'], A4], [2, ['h3', 'h4'], B4]]);
-    eq('hanPos 取り消しも数える', L.hanPos(st, 't1', 'h4'), { kai: 2, m: 2, many: true });
+    eq('hanPos 取り消した回は数えない（DUPVOID §2）', L.hanPos(st, 't1', 'h4'), { kai: 2, m: 1, many: true });
+    eq('hanPos 取り消した回自身＝その前の生きた数＋1', L.hanPos(st, 't1', 'h3'), { kai: 2, m: 1, many: true });
+    eq('newPos 取り消した回は数えない', L.newPos(st, 't1'), { kai: 2, m: 2, many: true });
   }
   { // 写しが古い（卓の kai より半荘の kai が大きい）＝大きい方
     const st = K(mk([hs('h1', 't1', A4), hs('h2', 't1', B4)]), { h2: 2 });
@@ -179,7 +181,7 @@ if (!self) {
     ['空の今の回戦を出さない', 'const n = curKai(st, tableId);', 'const n = Math.max(1, ...cv.rows.map((r) => kaiOf((st.hanchans || []).find((x) => x.hanchan_id === r.hanchan_id))));'],
     ['今の回戦の顔ぶれに t.seats を使わない', 'if (last && !last.members.length && t && isArr(t.seats)) last.members = t.seats.slice();', ''],
     ['取り消しの顔ぶれを使う', 'if (!e.members.length && !r.voided && h && isArr(h.seats))', 'if (!e.members.length && h && isArr(h.seats))'],
-    ['newPos の m を回戦でなく鎖で数える', 'return { kai: r.no, m: r.hanchanIds.length + 1, many: rs.length >= 2 };', 'return { kai: r.no, m: rs.reduce((a, x) => a + x.hanchanIds.length, 0) + 1, many: rs.length >= 2 };'],
+    ['newPos の m を回戦でなく鎖で数える', 'return { kai: r.no, m: r.liveIds.length + 1, many: rs.length >= 2 };', 'return { kai: r.no, m: rs.reduce((a, x) => a + x.liveIds.length, 0) + 1, many: rs.length >= 2 };'],
     ['hasKai が鍵を見ない', "Object.prototype.hasOwnProperty.call(t, 'kai') && Number.isInteger(t.kai) && t.kai >= 1", 'true'],
   ];
   let p = 0, f = 0;

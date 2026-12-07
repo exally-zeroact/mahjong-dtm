@@ -1181,7 +1181,6 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     if (shut() && !table) { shownTag = tagKey(); el.innerHTML = bandsHtml() + noteHtml + '<p class="setsumei" id="rEmpty">' + (room.closed ? 'この部屋は終わりました。中身はありません。' : 'このリーグの対局はまだありません') + '</p>'; wireBands(); return; } // A27：［部屋を消す］はルールの頁
     const v = table ? chainView(st, table.table_id) : { date: today(), rate: baseRules().rate ?? null, rows: [], nextNo: 1, windows: [], seatPeople: [], parts: [] }; // C4 §5a：鎖で1つ
     shownTag = tagKey();
-    const tkLeft = el.querySelector('#rTaku') ? el.querySelector('#rTaku').scrollLeft : 0; // 描き直しても横の位置を残す
     // SHARE v2.1 §2-1：bar の下の右寄せに［共有］（部屋なしは持ち主で端末だけの写しが無い時・shared は開いた部屋）。VIEW・終えた部屋は出さない
     const shareOk = !!onShare && !shut() && !(room.kind === 'solo' && (room.owner !== true || st.needs_upload));
     const topB = (LG && table ? '<button type="button" class="btn-s" id="rTochu">途中経過</button>' : '') + (shareOk ? '<button type="button" class="btn-s" id="rShareTop"' + (shareWait ? ' disabled' : '') + '>共有</button>' : '');
@@ -1219,10 +1218,11 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     }
     if (LG && isL() && !shut() && !lgGone()) h += lgEndHtml('r'); // LEAGUE-SHUURYOU §2(a)：L・終えていない時はいつも（半荘の無い日でも）・［対局を中断］の下
     el.innerHTML = h;
-    fitNums(el, '.r-w-big, .r-hyou td b'); // 4g
+    fitNums(el, '.r-w-big'); // 4g
+    fitNums(el, '.r-hyou td b', { min: 9, grow: true }); // 4g＋MIKIRE S2：表の点は数の途中で折らない＝9px まで縮め、それでも入らない時は表を広げて横に流す
+    fitNums(el, '.r-hyou td small', { min: 8, space: true, grow: true }); // MIKIRE S2：順位と点（1位 −99,900）は空白の所でだけ折る
     const wrap = el.querySelector('.r-hyou-wrap');
     if (wrap) wrap.scrollTop = wrap.scrollHeight;
-    takuScroll(tkLeft);
     wireRoom(); wireBands(); wireLgEnd('r');
   }
   /* ── L §1 A25（l_sadame v1.3）：卓を消す・戻す＝L だけ・その日が締まっていない時（締めた日は頁の下を出さない＝釦も出ない）。
@@ -1428,16 +1428,7 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     h += takuAskHtml(sid, on);
     return h;
   }
-  // 今の卓が見える所へ（前の横の位置から・はみ出す時だけ真ん中へ寄せる）
-  function takuScroll(left) {
-    const tk = el.querySelector('#rTaku');
-    if (!tk) return;
-    tk.scrollLeft = left;
-    const b = tk.querySelector('[aria-pressed="true"]');
-    if (!b) return;
-    const x = b.getBoundingClientRect().left - tk.getBoundingClientRect().left + tk.scrollLeft; // 並びの中での左の位置
-    if (x < tk.scrollLeft || x + b.offsetWidth > tk.scrollLeft + tk.clientWidth) tk.scrollLeft = Math.max(0, x - (tk.clientWidth - b.offsetWidth) / 2);
-  }
+  // MIKIRE 12-07：卓の釦は折り返して全部見える（.r-taku の flex-wrap）＝今の卓を横へ送る takuScroll は要らなくなったので外した
   function pickTaku(tid) {
     const t = st.tables.find((x) => x.table_id === tid);
     if (!t) return;
@@ -2523,7 +2514,7 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     const act = st.members.filter((m) => m.active);
     const hist = histNames();
     let h = (p.offB && p.offB.length ? '<div class="r-red" id="pOffB"><b>' + esc(p.offB.join('・')) + 'さんを消したので、打つ人を選び直してください（打った点は残っています）</b></div>' : '') + (p.reN ? '<i id="pReN" hidden data-k="' + (p.reK ? (p.reK === 'kae' ? 'kae' : 'new') : 'n') + '" data-lab="' + esc(p.reK ? p.lab : n + '人打ち') + '"></i>' : '') /* 12-02 司さん「全部いらん」＝帯の字は出さない・選び直しの印だけ */ + '<div id="pBase">';
-    if (act.length) h += '<p class="sec">この部屋の人（名簿）・この半荘の' + n + '人を押す　<b class="kon">' + p.seats.length + '／' + n + '</b></p><div class="chips">' + act.map((m) => '<button data-pick="' + esc(m.member_id) + '" aria-pressed="' + p.seats.includes(m.member_id) + '">' + esc(m.name) + '</button>').join('') + '</div>';
+    if (act.length) h += '<p class="sec">この部屋の人（名簿）・この半荘の' + n + '人を押す<b class="kon r-sec-n">' + p.seats.length + '／' + n + '</b></p><div class="chips">' + act.map((m) => '<button data-pick="' + esc(m.member_id) + '" aria-pressed="' + p.seats.includes(m.member_id) + '">' + esc(m.name) + '</button>').join('') + '</div>';
     if (hist.length) h += '<p class="sec">この端末で前に使った名前（ほかの部屋）</p><div class="chips">' + hist.map((nm) => '<button data-hist="' + esc(nm) + '">' + esc(nm) + '</button>').join('') + '</div>';
     h += '</div><p class="sec">新しい人</p><label class="r-in"><span>名前</span><input id="pNew" maxlength="20" autocomplete="off" placeholder="（打つ）"></label><button class="btn btn-main" id="pAdd">登録</button>'; // 12-05 司さん「候補も除けて登録で統一」
     h += '<div id="pCand"></div><p class="err" id="pErr"></p>';

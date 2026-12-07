@@ -1,5 +1,5 @@
 // 4j（総当たり2 N3-08）：見出しの‹戻る と真ん中の題を重ねない。題は真ん中のまま、戻るの字は題の左までに収めて … で切る。
-// 題も長い時は、左右の釦の幅を残して … で切る（どちらも全部の字は title 属性で読める）。字を替えた後に呼ぶ。
+// 題も長い時は、左右の釦の幅を残し、字を 12px まで縮めてから2段に折る（MIKIRE 12-07＝… で隠さない・全部の字は title 属性でも読める）。字を替えた後に呼ぶ。
 const GAP = 8, BACK_MIN = 72;
 export function setBack(b, text) {
   if (!b) return;
@@ -21,6 +21,11 @@ export function fitBar() {
   const side = Math.max(rightW, Math.min(b.offsetWidth, BACK_MIN));
   h.style.maxWidth = Math.max(48, Math.floor(inner - 2 * (side + GAP))) + 'px';
   h.title = h.textContent;
+  // MIKIRE 12-07（コンサルの決め：…で隠さない）＝題が入らない時は字を1px ずつ 12px まで縮め、それでも入らなければ2段に折る
+  h.style.fontSize = ''; h.style.whiteSpace = ''; h.style.lineHeight = ''; h.style.overflow = '';
+  for (let fs = 16; fs >= 12 && h.scrollWidth > h.clientWidth + 0.5; fs--) h.style.fontSize = fs + 'px';
+  // 2段の時は箱で切らない＝Linux の日本語の字（Noto CJK）は字の背丈が行の高さ 1.15 より高く、hidden の箱で上下が切れていた（CI の 280 幅・12-07）
+  if (h.scrollWidth > h.clientWidth + 0.5) { h.style.whiteSpace = 'normal'; h.style.lineHeight = '1.2'; h.style.overflow = 'visible'; }
   b.style.maxWidth = Math.max(BACK_MIN, Math.floor(inner / 2 - h.offsetWidth / 2 - GAP)) + 'px';
 }
 if (typeof window !== 'undefined') window.addEventListener('resize', () => fitBar());

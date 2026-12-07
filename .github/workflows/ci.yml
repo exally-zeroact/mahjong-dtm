@@ -394,7 +394,7 @@ jobs:
       matrix:
         include:
           - { name: a6, script: tests/e2e/gamen_a6-e2e.cjs, yuka: 29 }  # A32：返しの gone の壊しは a28 H9 が持つ
-          - { name: a28, script: tests/e2e/gamen_a28-e2e.cjs, yuka: 28 }  # WebKit は 28（R1 の「移る時に並びを空にする」は Chromium だけの壊し＝WebKit は送り中の返りを切る）・A28 ホームのカードの［消す］（a28_sadame v1.1 §2・§4）＋A32 すぐ消す（a32_sadame v1.1）
+          - { name: a28, script: tests/e2e/gamen_a28-e2e.cjs, yuka: 31 }  # HOMEDBL +3（H13・H14・H15 止め1）・WebKit は 31（R1 の「移る時に並びを空にする」は Chromium だけの壊し＝WebKit は送り中の返りを切る）・A28 ホームのカードの［消す］（a28_sadame v1.1 §2・§4）＋A32 すぐ消す（a32_sadame v1.1）
           - { name: a11, script: tests/e2e/gamen_a11-e2e.cjs, yuka: 16 }
           - { name: a15g, script: tests/e2e/gamen_a15g-e2e.cjs, yuka: 20 }  # 4i solo は最初の読みの前に作らない・押して端末で作るのは known かつ（電波なしか30秒以内に読めた）時だけ（4i_sadame v6.1）+7
           - { name: a18, script: tests/e2e/gamen_a18-e2e.cjs, yuka: 6 }
@@ -407,7 +407,7 @@ jobs:
           - { name: c4, script: tests/e2e/gamen_c4-e2e.cjs, yuka: 22 }  # 3l F1 +1 / 3v +1
           - { name: d2, script: tests/e2e/gamen_d2-e2e.cjs, yuka: 31 }  # 3p T12 +4・3r T13 +2
           - { name: e2, script: tests/e2e/gamen_e2-e2e.cjs, yuka: 17 }  # 3m F6 +1・4o T10L +1
-          - { name: f7, script: tests/e2e/gamen_f7-e2e.cjs, yuka: 10 }  # F7 この部屋を出る（f7_sadame v4）・v7.1 §3 で名前の帯の壊しを外して 11→10
+          - { name: f7, script: tests/e2e/gamen_f7-e2e.cjs, yuka: 11 }  # F7 この部屋を出る（f7_sadame v4）・v7.1 §3 で名前の帯の壊しを外して 11→10・HOMEDBL の確かめの押し直しで 10→11
           - { name: c23, script: tests/e2e/gamen_c23-e2e.cjs, yuka: 25 }  # 見せ方 v1（12-02）：順位表・人の頁・絞りの欄の壊し 25（名前の段の壊しは外した）・3s T12 +2・v7.1 §3 名前ごと：出た部屋／名前を選ぶの壊し4つを外し名前の段の壊し3つ（19→18）
           - { name: l, script: tests/e2e/gamen_l-e2e.cjs, yuka: 26 }
           - { name: p1g, script: tests/e2e/gamen_p1g-e2e.cjs, yuka: 5 }

@@ -392,6 +392,29 @@ async function run(br, port) {
         pg = await room('n4e', [...base(RULES), { op: 'member_add', member_id: 'm5', name: '田中' }, H1, split(R4y), { op: 'table_seats', table_id: T2, seats: ['m1', 'm2', 'm3', 'm5'] }], RULES, 'N4e');
         await pg.click('#rAdd'); await pg.waitForSelector('#pGo');
         ok('N4e 卓の席（田中）が在る組替えの卓＝選ぶ頁は田中で開く（高橋に戻らない）', JSON.stringify((await pressed(pg)).sort()) === JSON.stringify(['m1', 'm2', 'm3', 'm5']), await pressed(pg));
+        // 12-07 SIM R3：ふつうの部屋で［人を替える］→田中を選ぶ→［始める］→点を入れずに戻って入り直す＝田中のまま（高橋に黙って戻らない）
+        const nms = (pg) => pg.evaluate(() => [...document.querySelectorAll('.r-er-n')].map((x) => x.textContent));
+        pg = await room('n4f', [...base(RULES), { op: 'member_add', member_id: 'm5', name: '田中' }, H1], RULES, 'N4f');
+        await pg.click('#rAdd'); await pg.waitForSelector('#ePeople'); await pg.click('#ePeople'); await pg.waitForSelector('#pGo');
+        await pg.click('#pBase [data-pick="m4"]'); await pg.click('#pBase [data-pick="m5"]');
+        await pg.click('#pGo'); await pg.waitForSelector('[data-c="3"]');
+        await pg.click('#barBack'); await pg.waitForSelector('#vRoom .r-top');
+        await pg.click('#rAdd'); await pg.waitForSelector('[data-c="3"]');
+        ok('N4f ［人を替える］で田中→［始める］→点なしで戻って入り直す＝田中のまま', (await nms(pg)).includes('田中') && !(await nms(pg)).includes('高橋'), await nms(pg));
+        // 12-07 本番前 taiketsu 止め：［人を替える］で田中を入れて保存→他の端末がその半荘を取り消して高橋で入れ直す＝この端末の次の［入れる］は高橋（取り消した田中を出さない）
+        pg = await room('n4g', [...base(RULES), { op: 'member_add', member_id: 'm5', name: '田中' }, H1], RULES, 'N4g');
+        await pg.click('#rAdd'); await pg.waitForSelector('#ePeople'); await pg.click('#ePeople'); await pg.waitForSelector('#pGo');
+        await pg.click('#pBase [data-pick="m4"]'); await pg.click('#pBase [data-pick="m5"]');
+        await pg.click('#pGo'); await pg.waitForSelector('[data-c="3"]');
+        for (let i = 0; i < 4; i++) await put(pg, i, [40000, 30000, 20000, 10000][i]); await kpk(pg, 'ok'); await pg.click('#eOk');
+        await waitFor(() => opsOf('N4g', 'hanchan_start').length > 0, 6000);
+        const h4g = opsOf('N4g', 'hanchan_start')[0];
+        ok('N4g 田中で保存した', !!h4g && h4g.seats.includes('m5') && !h4g.seats.includes('m4'), h4g && h4g.seats);
+        await waitFor(() => DB.get('n4g').st.hanchans.length === 2, 6000);
+        dbApply('n4g', [{ op: 'hanchan_void', hanchan_id: h4g.hanchan_id }, { op: 'hanchan_start', hanchan_id: 'h4g2', table_id: 't1', seats: M4, cells: [40000, 30000, 20000, 10000] }]);
+        await vis(pg); await waitFor(async () => pg.evaluate(() => document.body.textContent.includes('3回目')), 6000); await sleep(900);
+        await pg.click('#rAdd'); await pg.waitForSelector('[data-c="3"], #pGo');
+        ok('N4g 他の端末が取り消して高橋で入れ直した後＝高橋で開く（取り消した田中を出さない）', (await nms(pg)).includes('高橋') && !(await nms(pg)).includes('田中'), await nms(pg));
         // 12-02 本番前 taiketsu 止め：途中で［人を替える］（高橋→田中）の後に組を替える＝卓の席は前の卓から写しただけ（高橋）＝前の半荘の面子（田中）で開く（点・お金が高橋へ行かない）
         pg = await room('n4f', [...base(RULES), { op: 'member_add', member_id: 'm5', name: '田中' }, H1, H2, split(R4y)], RULES, 'N4f');
         await pg.click('#rAdd'); await pg.waitForSelector('#pGo');
@@ -466,8 +489,9 @@ const MUT = [
   { file: G, from: "      const rr = { ...ruleCtl.full(), ...ruleCtl.read() };", to: '      const rr = { ...R, ...ruleCtl.full(), ...ruleCtl.read() };', name: '12-02 本番の不具合：送る rules の下に R を敷く（4人3打ち→3人・4人で yon3 が戻る・F）', only: 'F' },
   { file: G, from: "/* 12-02 司さん「全部いらん」＝帯の字は出さない・選び直しの印だけ */", to: "+ '<p class=\"r-hint\">押すだけでこの半荘に入る。</p>'", name: '全部いらん：名簿の下の字を戻す（N1）', only: 'N' },
   { file: G, from: "if (!typed || key !== candKey) { box.innerHTML = ''; return; }", to: "if (!typed) { box.innerHTML = ''; return; } if (key !== candKey) { box.innerHTML = '<p class=\"sec\">候補</p>'; return; }", name: '12-05 候補を戻す（打っただけで箱に字が出る・N1）', only: 'N' },
-  { file: G, from: ": kSeats || ls || preSeats();", to: ': ls || preSeats();', name: 'taiketsu 止め：印の後も前の半荘の席を先にする（N4b）', only: 'N' },
+  { file: G, from: ": dS || kSeats || ls || preSeats();", to: ': ls || kSeats || preSeats();', name: 'taiketsu 止め：印の後も前の半荘の席を先にする（N4b）', only: 'N' },
   { file: G, from: "renderPick(); if (full) el.querySelector('#pErr')", to: "renderPick(); if (false) el.querySelector('#pErr')", name: '5人目を足した時の字を出さない（N4c）', only: 'N' },
+  { file: G, from: ": dS || kSeats || ls || preSeats();", to: ': kSeats || ls || preSeats();', name: 'SIM R3：［人を替える］で選んだ席を戻った後に使わない（N4f）', only: 'N' },
   { file: G, from: "seats: (d ? d.filter(actOf) : tOk ? tS : ls ||", to: 'seats: (tOk ? tS : ls ||', name: '総当たり2 P1：戻った時の選びかけを使わない（N4d）', only: 'N' },
   { file: G, from: "seats: (d ? d.filter(actOf) : tOk ? tS : ls ||", to: 'seats: (d ? d.filter(actOf) : ls ||', name: '読み直し・他の端末：卓の席より前の半荘の席を先にする（N4e）', only: 'N' },
   { file: G, from: "const tOk = !cp && Array.isArray(tS)", to: 'const tOk = Array.isArray(tS)', name: 'taiketsu 止め：写しただけの卓の席を［始める］で送った席として使う（N4f）', only: 'N' },
@@ -480,6 +504,7 @@ const MUT = [
   { file: G, from: "      pickedK.add(t.table_id);", to: '      ', name: 'NINZUU §3：［始める］の印を付けない（N4）', only: 'N' },
   { file: G, from: " || (entry.K && comboOf(t.rules) !== entry.K)", to: '', name: 'NINZUU §4：入力中に組が替わっても選び直さない（N5・N11）', only: 'N' },
   { file: GR, from: "if (midGame) { const x = swapPlayers(r, n, m);", to: 'if (midGame && false) { const x = swapPlayers(r, n, m);', name: 'mountRules が midGame を見ない（A）', only: 'A' },
+  { file: G, from: 'const chainHan = (tid) => seenN(tid);', to: 'const chainHan = (tid) => { const ch = tableChain(st, tid); return st.hanchans.filter((h) => ch.includes(h.table_id) && !h.voided).length; };', name: '本番前止め：取り消した半荘を数えない（他の端末の取り消し＋入れ直しで田中が戻る）（N4g）', only: 'N' },
 ];
 
 (async () => {

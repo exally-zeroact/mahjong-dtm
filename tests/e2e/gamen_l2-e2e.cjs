@@ -93,6 +93,8 @@ function fakeApply(R, ops, uid) {
         delete op.alt;
       }
     }
+    // TBLGONE：本物の倉庫（schema.sql hanchan_start の mj_w_tfollow の後 t.voided＝mj_w_bad table_id）と同じ at を返す（lib は at を付けない）
+    if (op.op === 'hanchan_start') { let t = st.tables.find((x) => x.table_id === op.table_id); while (t && t.next_table_id) t = st.tables.find((x) => x.table_id === t.next_table_id); if (t && t.voided === true) return { ok: false, err: 'bad', at: 'table_id' }; }
     const r = LIB.applyOps(st, [op], { roomRules: R.rules, now: NOW(), direct: op.op === 'table_rules', role: roleOf(R, uid) || 'nyu' });
     if (!r.ok) return r.res;
     st = r.state; st.rules = R.rules;
@@ -153,6 +155,7 @@ async function mjWrite(dev, uid, a) {
   if (!R || !roleOf(R, uid)) return { ok: false, err: 'gone' };
   const c = ctl(dev);
   if (c.forceWrite.length) return c.forceWrite.shift();
+  if (c.gate) { const g = c.gate; c.gate = null; await g; } // TBLGONE：届いた書きを止めている間に他の端末が書く（競り）
   if (R.results.has(a.p_op_id)) return R.results.get(a.p_op_id);
   if (R.closed) return { ok: false, err: 'bad', at: 'closed' };
   if (c.holdLeagueAdd && a.p_ops.some((o) => o.op === 'session_add' && o.league_id)) { const ms = c.holdLeagueAdd; c.holdLeagueAdd = 0; await sleep(ms); }
@@ -666,6 +669,92 @@ async function run(br, port) {
       ok('L17 読めないリーグ（点は在る）＝今の［このリーグで対局を始める］のまま', btn[2].t === 'このリーグで対局を始める' && !btn[2].tochu, btn[2]);
       ok('L17 一覧は何も書かない', writes('L17').length === 0);
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
+
+    // L18 TBLGONE v2：他の端末が卓を消した後、この端末の点が bad at table_id で止まる＝帯「卓Nは他の端末で消されました」・［卓を戻して送る］は1回確かめ・戻す組＋新しい op_id で送る
+    const tgSetup = async (rid, dev, uid, extra) => {
+      d3Seed(rid);
+      const A = await device(dev, uid, seedOf(uid, rid));
+      await openL(A.pg, rid); await A.pg.waitForSelector('#rTaku');
+      await tapTab(A.pg, T(2)); await waitFor(async () => (await onTab(A.pg)) === T(2), 4000);
+      await A.pg.waitForSelector('#rAdd');
+      let rel; ctl(dev).gate = new Promise((r) => (rel = r));
+      await A.pg.click('#rAdd'); await fill(A.pg, four);
+      await waitFor(() => writes(dev).length > 0, 5000);
+      seed(rid, [{ op: 'table_edit', table_id: T(2), voided: true }, ...(extra || [])]); rel(); // 送りが倉庫に着く前に他の端末が卓2 を消した（合図は来ない）
+      await A.pg.waitForSelector('#rHeld[data-why="tblgone"]', { timeout: SELF ? 6000 : 10000 });
+      return A;
+    };
+    const tgHead = '卓2は他の端末で消されました。この端末の点 1 件は送られていません。';
+    if (want('L18')) try { NM = 'L18';
+      const A = await tgSetup('l18', 'L18', 'u1');
+      const bad0 = writes('L18').filter((w) => w.res && w.res.err === 'bad');
+      ok('L18 倉庫は bad at table_id で断った（hanchan_start 卓2）', bad0.length === 1 && bad0[0].res.at === 'table_id' && bad0[0].ops.some((o) => o.op === 'hanchan_start' && o.table_id === T(2)), bad0.map((w) => w.res));
+      ok('L18 帯の字＝「卓2は他の端末で消されました。この端末の点 1 件は送られていません。」', ((await txt(A.pg, '#rHeld b')) || '') === tgHead, await txt(A.pg, '#rHeld'));
+      ok('L18 L の帯＝［卓を戻して送る］［捨てる］', (await txt(A.pg, '#rTgBack')) === '卓を戻して送る' && (await has(A.pg, '#rHeld #rDrop')));
+      await shot(A.pg, 'l18_band');
+      const w0 = writes('L18').length;
+      await A.pg.click('#rTgBack'); await A.pg.waitForSelector('#rTgAsk');
+      ok('L18 確かめの字（卓2 を戻しますか？・1 回分・2重）', ((await txt(A.pg, '#rTgAsk')) || '') === '卓2 を戻しますか？' && ((await txt(A.pg, '#rHeld span')) || '') === '1 回分の点が途中経過と精算に戻ります。別の卓に入れ直した時は［捨てる］（戻すと2重）' && (await txt(A.pg, '#rTgGo')) === '戻して送る', await txt(A.pg, '#rHeld'));
+      await shot(A.pg, 'l18_ask');
+      await A.pg.click('#rTgNo'); await A.pg.waitForSelector('#rTgBack'); await sleep(400);
+      ok('L18［やめる］＝何も送らない・帯は残る', writes('L18').length === w0 && (await has(A.pg, '#rHeld[data-why="tblgone"]')));
+      await A.pg.click('#rTgBack'); await A.pg.waitForSelector('#rTgGo'); await A.pg.click('#rTgGo');
+      const R = DB.get('l18'), live2 = () => R.st.hanchans.filter((h) => h.table_id === T(2) && !h.voided).length;
+      await waitFor(() => (R.st.tables.find((t) => t.table_id === T(2)) || {}).voided !== true && live2() === 2, 6000);
+      const nw = writes('L18').slice(w0);
+      ok('L18［戻して送る］＝先に table_edit voided false（卓2）だけの組', nw.length >= 2 && nw[0].ops.length === 1 && nw[0].ops[0].op === 'table_edit' && nw[0].ops[0].table_id === T(2) && nw[0].ops[0].voided === false && nw[0].res && nw[0].res.ok === true, nw.map((w) => [w.ops.map((o) => o.op), w.res]));
+      const hs = nw.find((w) => w.ops.some((o) => o.op === 'hanchan_start'));
+      ok('L18 止まっていた組は新しい op_id で送って通る', !!hs && hs.op_id !== bad0[0].op_id && hs.res && hs.res.ok === true, hs && [hs.op_id, bad0[0].op_id, hs.res]);
+      ok('L18 卓2 が戻り・半荘は前の1回＋この端末の1回＝2回（2重でない）', (R.st.tables.find((t) => t.table_id === T(2)) || {}).voided !== true && live2() === 2, live2());
+      await waitFor(async () => !(await has(A.pg, '#rHeld')), 5000);
+      ok('L18 送った後は帯が消える', !(await has(A.pg, '#rHeld')), await txt(A.pg, '#rHeld'));
+    } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
+
+    // L18b TBLGONE v2 S2：消した後にその日を締めた＝［卓を戻して送る］を出さない・「この日は締めたので送れません。」＋［捨てる］
+    if (want('L18b')) try { NM = 'L18b';
+      const A = await tgSetup('l18b', 'L18b', 'u1', [{ op: 'settle_snap', session_id: S1, rev: 1, content: {}, used: {}, missing: [] }]);
+      ok('L18b 帯の字は同じ', ((await txt(A.pg, '#rHeld b')) || '') === tgHead, await txt(A.pg, '#rHeld'));
+      ok('L18b 締めた日＝［卓を戻して送る］なし・「この日は締めたので送れません。」＋［捨てる］', !(await has(A.pg, '#rTgBack')) && (await txt(A.pg, '#rTgNote')) === 'この日は締めたので送れません。' && (await has(A.pg, '#rHeld #rDrop')), await txt(A.pg, '#rHeld'));
+      await shot(A.pg, 'l18b');
+    } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
+
+    // L18c TBLGONE v2 §2：L でない人＝「消した人に［戻す］を押してもらうと送れます。」＋［捨てる］（戻す釦なし）
+    if (want('L18c')) try { NM = 'L18c';
+      const A = await tgSetup('l18c', 'L18c', 'u2');
+      ok('L18c 帯の字は同じ', ((await txt(A.pg, '#rHeld b')) || '') === tgHead, await txt(A.pg, '#rHeld'));
+      ok('L18c L でない人＝［卓を戻して送る］なし・「消した人に［戻す］を押してもらうと送れます。」＋［捨てる］', !(await has(A.pg, '#rTgBack')) && (await txt(A.pg, '#rTgNote')) === '消した人に［戻す］を押してもらうと送れます。' && (await has(A.pg, '#rHeld #rDrop')), await txt(A.pg, '#rHeld'));
+      const w0 = writes('L18c').length; await A.pg.click('#rDrop'); await waitFor(async () => !(await has(A.pg, '#rHeld')), 5000);
+      ok('L18c［捨てる］＝帯が消え・何も送らない・卓2 は消えたまま', !(await has(A.pg, '#rHeld')) && writes('L18c').length === w0 && DB.get('l18c').st.tables.find((t) => t.table_id === T(2)).voided === true);
+    } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
+
+    // L19 DBLTAP：［入れる］を2度押し＝2回目が同じ所の［n回目の点を入れる］に当たっても次の入力を開かない（離れた所の押し・0.7秒の後は開く）
+    if (want('L19')) try { NM = 'L19';
+      d3Seed('l19');
+      const A = await device('L19', 'u1', seedOf('u1', 'l19'));
+      await openL(A.pg, 'l19'); await A.pg.waitForSelector('#rAdd');
+      const ctr = (s) => A.pg.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.left, r.top, r.width, r.height]; }, s);
+      const toEntry = async () => { await A.pg.click('#rAdd'); await A.pg.waitForSelector('[data-c="0"]'); for (let i = 0; i < 4; i++) await put(A.pg, i, four[i]); await kpk(A.pg, 'ok'); };
+      // 1) 同じ所の2度押し：［入れる］の真ん中を本物のタップで2回。2回目の前に［n回目の点を入れる］をその所へ寄せる（端末により同じ所に来る・SIM1＝画面の置き場に頼らない）
+      await toEntry();
+      const [ex, ey] = await ctr('#eOk');
+      await A.pg.mouse.click(ex, ey); await A.pg.waitForSelector('#vRoom .r-top');
+      const under = await A.pg.evaluate(([x, y]) => { const b = document.querySelector('#rAdd'); if (!b) return false; let r = b.getBoundingClientRect(); window.scrollBy(r.left + r.width / 2 - x, r.top + r.height / 2 - y); r = b.getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - x) < 24 && Math.abs(r.top + r.height / 2 - y) < 24 || (document.elementFromPoint(x, y) || {}).closest?.('#rAdd') === b; }, [ex, ey]);
+      if (under) {
+        await A.pg.mouse.click(ex, ey);
+        await waitFor(() => opsOf('L19', 'hanchan_start').length > 0, 5000); await sleep(300);
+        ok('L19 2度押し＝次の入力を開かない・半荘は1つ', !(await has(A.pg, '#eOk')) && (await has(A.pg, '#rAdd')) && opsOf('L19', 'hanchan_start').length === 1, [await has(A.pg, '#eOk'), opsOf('L19', 'hanchan_start').length]);
+      } else { hold.push('L19 ［n回目の点を入れる］を［入れる］の所へ寄せられない台＝2度押しの確かめを見送り'); }
+      await sleep(800); await A.pg.click('#rAdd');
+      ok('L19 少し後に押せば開く', !!(await A.pg.waitForSelector('#eOk', { timeout: 4000 }).catch(() => null)));
+      // 2) 0.7秒の内でも離れた所の押しは開く（人が狙って押した物・試験の速い押し）
+      for (let i = 0; i < 4; i++) await put(A.pg, i, four[i]); await kpk(A.pg, 'ok');
+      const [fx, fy] = await ctr('#eOk');
+      await A.pg.mouse.click(fx, fy); await A.pg.waitForSelector('#vRoom .r-top');
+      const far = await A.pg.evaluate(([x, y]) => { const b = document.querySelector('#rAdd'); const r = b.getBoundingClientRect(); window.scrollBy(r.left + r.width / 2 - x, r.top + r.height / 2 - y); const q = b.getBoundingClientRect(); const px = q.left + 30 < q.right - 2 ? q.left + q.width / 2 + 30 : q.left + q.width / 2; const py = q.top + q.height / 2 + 30 < q.bottom - 2 ? q.top + q.height / 2 + 30 : q.top + q.height / 2; return [px, py]; }, [fx, fy]);
+      const farOk = Math.abs(far[0] - fx) >= 24 || Math.abs(far[1] - fy) >= 24;
+      if (farOk) { await A.pg.mouse.click(far[0], far[1]); ok('L19 0.7秒の内でも離れた所の押しは開く', !!(await A.pg.waitForSelector('#eOk', { timeout: 4000 }).catch(() => null))); }
+      else hold.push('L19 ［n回目の点を入れる］が狭く離れた所を押せない台＝離れた押しの確かめを見送り');
+    } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
   } catch (e) { fail++; bad.push('止まった: ' + String(e.message || e).split('\n').slice(0, 6).join(' | ')); }
   for (const c of ctxs) await c.close().catch(() => {});
   return { pass, fail, bad, hold };
@@ -673,7 +762,7 @@ async function run(br, port) {
 
 const G = 'js/gamen-room.mjs';
 const MUT = [
-  { file: G, from: "const seats = lgT ? nextSeats(st, table.table_id, n, { league: true }) || (ls && ls.length !== n ? ls : null) : kSeats || ls || preSeats();", to: 'const seats = kSeats || ls || preSeats();', name: 'リーグの日も前の半荘の人（L1）', only: 'L1' },
+  { file: G, from: "const seats = lgT ? nextSeats(st, table.table_id, n, { league: true }) || (ls && ls.length !== n ? ls : null) : dS || kSeats || ls || preSeats();", to: 'const seats = dS || kSeats || ls || preSeats();', name: 'リーグの日も前の半荘の人（L1）', only: 'L1' },
   { file: G, from: "const seats = lgT ? nextSeats(st, table.table_id, n, { league: true })", to: "const seats = lgT ? (ls && ls.length === n ? ls : null)", name: '他の卓と重なっても前の半荘で始める（L1）', only: 'L1' },
   { file: G, from: "if (ops.some((o) => o.op === 'table_seats')) {", to: 'if (false) {', name: '4n 人を替えた組も開き直して替えた人を落とす（L11）', only: 'L11' },
   { file: G, from: "const tSeats = lgDay(t) && isL() &&", to: 'const tSeats = false &&', name: 'L の［人を替える］で卓の席を送らない（L2）', only: 'L2' },
@@ -715,6 +804,17 @@ const MUT = [
   { file: G, from: 'else if (FROM_LIST) bar({ back:', to: 'else if (false) bar({ back:', name: 'F2 途中経過の ‹ が一覧でない（L16）', only: 'L16' },
   { file: 'js/gamen-taikyoku.mjs', from: "fromList = viewQ && q.get('from') === 'list';", to: 'fromList = false;', name: 'F2 from=list を読まない（途中経過で開かない）（L16）', only: 'L16' },
   { file: G, from: 'try { localStorage.setItem(LASTT, t.table_id); }', to: 'try { }', name: 'F4 最後に開いた卓を覚えない（［再開］が卓1）（L16）', only: 'L16' },
+  { file: G, from: "else if (hi.why === 'bad' && tblGone()) h +=", to: 'else if (false) h +=', name: 'TBLGONE 消された卓の帯を出さない（L18）', only: 'L18,L18c' },
+  { file: G, from: 'id="rTgBack">卓を戻して送る', to: 'id="rTgGo">卓を戻して送る', name: 'TBLGONE 確かめずに戻して送る（L18）', only: 'L18' },
+  { file: G, from: 'lgEndSid(g.sid) && !st.settles.some((x) => x.session_id === g.sid);', to: 'lgEndSid(g.sid);', name: 'TBLGONE 締めた日にも［卓を戻して送る］（L18b）', only: 'L18b' },
+  { file: G, from: 'const tgCan = (g) => isL() &&', to: 'const tgCan = (g) => true &&', name: 'TBLGONE L でない人にも［卓を戻して送る］（L18c）', only: 'L18c' },
+  { file: G, from: "outbox = [{ op_id: uuid(), ops: tableChain(st, g.hd).map((tid) => ({ op: 'table_edit', table_id: tid, voided: false })) }, ", to: 'outbox = [', name: 'TBLGONE 戻す組を作らない（L18）', only: 'L18' },
+  { file: G, from: '{ ...it, op_id: uuid() }', to: '{ ...it }', name: 'TBLGONE 止まっていた組を同じ op_id で送る（L18）', only: 'L18' },
+  { file: G, from: "if (s.err === 'bad' && s.at === 'table_id') sync();", to: '', name: 'TBLGONE S3 bad at table_id で読み直さない（L18）', only: 'L18' },
+  { file: G, from: "if (q('#rTgNo')) q('#rTgNo').onclick = () => { tgAsk = false; rerender(); };", to: "if (q('#rTgNo')) q('#rTgNo').onclick = () => { if (q('#rTgGo')) q('#rTgGo').click(); };", name: 'TBLGONE［やめる］で送る（L18）', only: 'L18' },
+  { file: G, from: 'if (Date.now() - eOkAt < 700 && Math.abs(ev.clientX - eOkX) < 24 && Math.abs(ev.clientY - eOkY) < 24) return; ', to: '', name: 'DBLTAP［入れる］の直後の［n回目の点を入れる］を捨てない（L19）', only: 'L19' },
+  { file: G, from: '{ eOkAt = Date.now(); eOkX = ev.clientX; eOkY = ev.clientY; entryNext(); }', to: '{ eOkX = ev.clientX; eOkY = ev.clientY; entryNext(); }', name: 'DBLTAP［入れる］の時刻を残さない（L19）', only: 'L19' },
+  { file: G, from: ' && Math.abs(ev.clientX - eOkX) < 24 && Math.abs(ev.clientY - eOkY) < 24) return; ', to: ') return; ', name: 'DBLTAP 所を見ず0.7秒の内は全部捨てる（L19 離れた押し）', only: 'L19' },
 ];
 (async () => {
   LIB = await import(pathToFileURL(path.join(ROOT, 'lib/room-state.mjs')).href);

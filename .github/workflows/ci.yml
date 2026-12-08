@@ -212,6 +212,8 @@ jobs:
         run: node tests/login2b.test.mjs
       - name: OFFMSG ログインの電波の字（js/exally-login.js friendly）＝期待値（包まれた失敗・Load failed・Failed to fetch・網なし→電波の字／パス違い・5xx は化けない）
         run: node tests/offmsg.test.mjs
+      - name: ONEBAD 倉庫の一覧の1つが悪くても頁を白くしない（lib/name-group namesRes・canAct・lib/list-safe）＝期待値（悪い組だけ外す・先を残す・外した key の行は釦なし・悪いリーグは出さず外すは止める・頁の鍵が作れない＝読めなかった）
+        run: node tests/onebad.test.mjs
       - name: P-e (b) 画面の合図の形（どの管も private:true・画面から送らない・setAuth の後に subscribe・管は部屋とリーグの2か所）
         run: node tests/pe-client.test.mjs
       - name: 自分の戦績（lib/my-stats.mjs・C2-2）＝期待値（pt／込み／点・4人と3人・出た部屋・出た後の印・全部読めた印）
@@ -418,6 +420,11 @@ jobs:
         run: |
           node tests/offmsg.test.mjs --self-test | tee offmsg-self.out
           sh scripts/ci-yuka.sh offmsg-self.out 6
+      - name: ONEBAD の見張りの自己確認（lib を9か所壊して全部赤になるか）
+        shell: bash
+        run: |
+          node tests/onebad.test.mjs --self-test | tee onebad-self.out
+          sh scripts/ci-yuka.sh onebad-self.out 9
       - name: 帯の取りこぼしの見張りの自己確認（sw-reg.js を9か所壊して全部赤になるか）
         shell: bash
         run: |
@@ -516,6 +523,8 @@ jobs:
           - { name: pwreset, script: tests/e2e/gamen_pwreset-e2e.cjs, yuka: 9 }  # PWRESET パス再設定のリンクで札が出る・期限切れ・別タブは奪われない（mahjong_pwreset_sadame v2）
           - { name: mikire-room, script: "tests/e2e/mikire-e2e.cjs . ONLY=room", yuka: 9 }  # 12-07 司さん「画面の見切れはどんなサイズのスマホでも対応させろ」＝全頁×状態×幅（縦10・横4）の見切れが 0 の時だけ緑・壊し9（600px の箱・切れる字・押し出した釦 ほか）（WebKit 1本で約16分＝15分の枠を越えるので対局の部屋とそれ以外に分けた・12-07 手元で測った 992s）
           - { name: mikire-hoka, script: "tests/e2e/mikire-e2e.cjs . ONLY=index,login,invite,namae,taikyoku,league,senseki,tensu,hayami,machi", yuka: 9 }
+          - { name: band-room, script: "tests/e2e/mikire-e2e.cjs . --band ONLY=room", yuka: 2 }  # UPDBANNER（12-08 updbanner_sadame v1）＝「新しい版があります」の帯を出して全状態×幅（縦10・横4）で帯に被って押せない物が 0 の時だけ緑
+          - { name: band-hoka, script: "tests/e2e/mikire-e2e.cjs . --band ONLY=index,login,invite,namae,taikyoku,league,senseki,tensu,hayami,machi", yuka: 2 }
     name: 画面 ${{ matrix.name }}（webkit）
     steps:
       - uses: actions/checkout@v4

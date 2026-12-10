@@ -116,6 +116,81 @@ async function run(L, quiet) {
   ok('v2 の行に me が在る→bad', L.myNameStats(v2p([{ ...row(r1, 'r1', 'x'), me: ['a1'] }]), { mode: 'pt' }).err === 'bad');
   ok('v2 の行が side out→bad', L.myNameStats(v2p([{ ...row(r1, 'r1', 'x'), side: 'out', al: { t: [], h: [] } }]), { mode: 'pt' }).err === 'bad');
   ok('v2 は unlinked が無くても読める', res.ok);
+  {
+    if (!quiet) console.log('■ DUPSELF（dupself_sadame v1：同じ主の部屋の同じ名前は、その名がつながるアカウントの行へ寄せる・倉庫につながない）');
+    const U1 = '1111111111111111', U2 = '2222222222222222', U3 = '3333333333333333', OTH = 'a 9999999999999999';
+    const mk = (names, sess, rate, cells, link = {}) => {
+      let st = room(names, sess, rate);
+      st = apply(st, [hs(sess + 'h', sess + 't', Object.keys(names).slice(0, 4), cells)]);
+      st = strip(st);
+      for (const [id, l] of Object.entries(link)) Object.assign(st.members.find((m) => m.member_id === id), l);
+      return st;
+    };
+    const W = [40000, 30000, 20000, 10000], Lz = [10000, 20000, 30000, 40000];
+    const sh = mk({ s1: 'たかお', s2: 'P1', s3: 'P2', s4: 'P3' }, 'ss', 100, W, { s1: { u: U1 } });                 // 共有：たかおは U1 につながる・+150
+    const so = mk({ o1: 'たかお', o2: 'Q1', o3: 'Q2', o4: 'Q3' }, 'so', 50, Lz);                                     // 同じ主の1人：ゲストのたかお・−150
+    const ot = mk({ x1: 'たかお', x2: 'R1', x3: 'R2', x4: 'R3' }, 'sx', 100, W);                                     // 別の主：ゲストのたかお・+150
+    const cf = mk({ c1: 'たかお', c2: 'タカちゃん', c3: 'S1', c4: 'S2' }, 'sc', 100, W, { c2: { u: U1 } });           // 同じ卓に U1（別の字）とゲストのたかお
+    const d1 = mk({ d1: 'さとし', d2: 'T1', d3: 'T2', d4: 'T3' }, 'sd1', 100, W, { d1: { u: U2 } });
+    const d2 = mk({ e1: 'さとし', e2: 'T4', e3: 'T5', e4: 'T6' }, 'sd2', 100, W, { e1: { u: U3 } });
+    const d3 = mk({ f1: 'さとし', f2: 'T7', f3: 'T8', f4: 'T9' }, 'sd3', 100, W);                                     // さとしは2人につながる＝寄せない
+    const me1 = mk({ g1: 'つかさ', g2: 'V1', g3: 'V2', g4: 'V3' }, 'sg1', 100, W, { g1: { me: true } });
+    const me2 = mk({ h1: 'つかさ', h2: 'V4', h3: 'V5', h4: 'V6' }, 'sg2', 100, Lz);                                   // 自分の名のゲスト＝'m ' へ
+    const R = (st, id, own) => ({ ...row(st, id, id), ...(own === undefined ? {} : { own }) });
+    const rowsBase = [R(sh, 'rS', 'm '), R(so, 'rA', 'm '), R(ot, 'rB', OTH), R(d1, 'rD1', 'm '), R(d2, 'rD2', 'm '), R(d3, 'rD3', 'm '), R(me1, 'rG1', 'm '), R(me2, 'rG2', 'm ')];
+    const D = L.myNameStats(v2p(rowsBase), { mode: 'pt' });
+    const nm = (r, k) => r.ok && r.names.find((x) => x.key === k);
+    const ta = nm(D, 'a ' + U1), tg = nm(D, 'たかお');
+    ok('DS1 同じ主の共有（U1）と1人（ゲスト）のたかお＝1行（a U1）・n2・pt 0', ta && ta.n === 2 && ta.groups[4].v === 0 && J(ta.keys) === J(['a ' + U1]), J(ta && { n: ta.n, v: ta.groups[4].v, keys: ta.keys }));
+    ok('DS2 別の主の部屋のたかお（ゲスト）は寄せない＝たかおの行 n1 +150', tg && tg.n === 1 && tg.groups[4].v === 150, J(tg && { n: tg.n, v: tg.groups[4].v }));
+    const sa = D.ok && D.names.filter((x) => x.name === 'さとし');
+    ok('DS3 2つのアカウントにつながる名（さとし）はゲストを寄せない＝3行', sa && sa.length === 3 && sa.some((x) => x.key === 'さとし' && x.n === 1), J(sa && sa.map((x) => x.key + ':' + x.n)));
+    const me = nm(D, 'm ');
+    ok('DS4 自分の名のゲスト（つかさ）は自分の行へ＝n2・pt 0・ゲストの行は無い', me && me.n === 2 && me.groups[4].v === 0 && !nm(D, 'つかさ'), J(me && { n: me.n, v: me.groups[4].v }));
+    const q1 = nm(D, 'q1');
+    ok('DS5 相手も寄せる：Q1 の相手のたかおは a U1 の鍵', q1 && q1.groups[4].vs.some((v) => v.key === 'a ' + U1) && !q1.groups[4].vs.some((v) => v.key === 'たかお'), J(q1 && q1.groups[4].vs.map((v) => v.key)));
+    const F50 = L.myNameStats(v2p(rowsBase), { mode: 'pt', filter: { rate: 50 } });
+    const f50 = nm(F50, 'a ' + U1);
+    ok('DS6 絞り（rate 50＝共有の卓が外れる）でも寄せは変わらない＝a U1 の行 n1 −150', f50 && f50.n === 1 && f50.groups[4].v === -150 && !nm(F50, 'たかお'), J(F50.ok && F50.names.map((x) => x.key + ':' + x.n)));
+    const C = L.myNameStats(v2p([R(sh, 'rS', 'm '), R(cf, 'rC', 'm ')]), { mode: 'pt' });
+    const cg = nm(C, 'たかお'), ca = nm(C, 'a ' + U1);
+    ok('DS7 同じ卓に寄せ先 U1 とゲストのたかおが座る卓は寄せない（たかお n1 +150・U1 n2）', cg && cg.n === 1 && cg.groups[4].v === 150 && ca && ca.n === 2, J(C.ok && C.names.map((x) => x.key + ':' + x.n)));
+    const N = L.myNameStats(v2p([R(sh, 'rS'), R(so, 'rA')]), { mode: 'pt' });
+    ok('DS8 own が無い（古い倉庫）＝寄せない＝今まで通り2行', nm(N, 'a ' + U1)?.n === 1 && nm(N, 'たかお')?.n === 1, J(N.ok && N.names.map((x) => x.key + ':' + x.n)));
+    const B = L.myNameStats(v2p([R(sh, 'rS', 'm '), R(so, 'rA', 'x')]), { mode: 'pt' });
+    ok('DS9 own の形が違う行はその行だけ寄せない（頁は読める）', B.ok && nm(B, 'たかお')?.n === 1 && nm(B, 'a ' + U1)?.n === 1, J(B));
+    const OW = L.myNameStats(v2p([R(sh, 'rS', OTH), R(so, 'rA', 'm ')]), { mode: 'pt' });
+    ok('DS10 U1 につながる部屋が別の主＝寄せない', nm(OW, 'たかお')?.n === 1 && nm(OW, 'a ' + U1)?.n === 1, J(OW.ok && OW.names.map((x) => x.key + ':' + x.n)));
+    const G = L.myNameStats(v2p(rowsBase), { mode: 'pt', groups: [{ group_id: 'g1', shown_name: 'たかちゃん', keys: ['たかお', 'p1'] }] });
+    const gg = G.ok && G.names.find((x) => x.group_id === 'g1');
+    ok('DS11 組が元の鍵（たかお）を持つ時は寄せた卓も組で数える（rA の卓）', gg && gg.n >= 2, J(G.ok && G.names.map((x) => x.key + ':' + x.n)));
+    const NF = L.myNameStats(v2p([R(sh, 'rS', 'm '), { ...R(so, 'rA', 'm '), nf: ['a ' + U1] }]), { mode: 'pt' });
+    ok('DS13 その部屋で［違う］と外された人（nf）へは寄せない＝たかおの行が残る', nm(NF, 'たかお')?.n === 1 && nm(NF, 'a ' + U1)?.n === 1, J(NF.ok && NF.names.map((x) => x.key + ':' + x.n)));
+    const NF2 = L.myNameStats(v2p([R(sh, 'rS', 'm '), { ...R(so, 'rA', 'm '), nf: ['a ' + U2] }]), { mode: 'pt' });
+    ok('DS14 別の人の nf は寄せを止めない', nm(NF2, 'a ' + U1)?.n === 2 && !nm(NF2, 'たかお'), J(NF2.ok && NF2.names.map((x) => x.key + ':' + x.n)));
+    const NF3 = L.myNameStats(v2p([R(sh, 'rS', 'm '), { ...R(so, 'rA', 'm '), nf: 'x' }]), { mode: 'pt' });
+    ok('DS15 nf の形が違う行は寄せない（頁は読める）', NF3.ok && nm(NF3, 'たかお')?.n === 1, J(NF3));
+    const G2 = L.myNameStats(v2p([R(sh, 'rS', 'm '), R(so, 'rA', 'm ')]), { mode: 'pt', groups: [{ group_id: 'g2', shown_name: 'たかちゃん', keys: ['たかお', 'z9'] }] });
+    const g2 = G2.ok && G2.names.find((x) => x.group_id === 'g2'), g2a = nm(G2, 'a ' + U1);
+    ok('DS16 ①まとめた名（たかお＋たかちゃん）の後にたかおが U1 につながっても1行＝組 n2 pt 0・U1 の行もたかおの行も無い', g2 && g2.n === 2 && g2.groups[4].v === 0 && !g2a && !nm(G2, 'たかお'), J(G2.ok && G2.names.map((x) => x.key + ':' + x.n)));
+    const tc = mk({ t1: 'たかちゃん', t2: 'W1', t3: 'W2', t4: 'W3' }, 'st', 100, W);
+    const G3 = L.myNameStats(v2p([R(sh, 'rS', 'm '), R(so, 'rA', 'm '), R(tc, 'rT', 'm ')]), { mode: 'pt', groups: [{ group_id: 'g3', shown_name: 'たかお', keys: ['たかお', 'たかちゃん'] }] });
+    const g3 = G3.ok && G3.names.find((x) => x.group_id === 'g3');
+    ok('DS17 ①まとめた字の違う名（たかちゃん）を新しい部屋で打っても、つながった後の組の1行に入る＝n3 +150', g3 && g3.n === 3 && g3.groups[4].v === 150 && G3.names.filter((x) => /たか/.test(x.name)).length === 1, J(G3.ok && G3.names.map((x) => x.key + ':' + x.n)));
+    const so2 = mk({ p1: 'たかお', p2: 'Y1', p3: 'Y2', p4: 'Y3' }, 'sp', 100, W);
+    const Bef = L.myNameStats(v2p([R(so, 'rA', 'm '), R(so2, 'rP', 'm ')]), { mode: 'pt' });
+    const Aft = L.myNameStats(v2p([R(sh, 'rS', 'm '), R(so, 'rA', 'm '), R(so2, 'rP', 'm ')]), { mode: 'pt' });
+    const cnt = (r) => r.ok && r.names.filter((x) => x.name === 'たかお' || x.key === 'a ' + U1).length;
+    ok('DS18 ②③つなぐ前（名前だけ2部屋）＝1行 n2 → つないだ後（共有の部屋で U1）＝1行 n3（分かれない・増えない）', cnt(Bef) === 1 && nm(Bef, 'たかお')?.n === 2 && cnt(Aft) === 1 && nm(Aft, 'a ' + U1)?.n === 3, J([Bef.ok && Bef.names.map((x) => x.key + ':' + x.n), Aft.ok && Aft.names.map((x) => x.key + ':' + x.n)]));
+    const ot2 = mk({ y1: 'たかお', y2: 'Z1', y3: 'Z2', y4: 'Z3' }, 'sy', 100, W, { y1: { u: U2 } });
+    const G4 = L.myNameStats(v2p([R(sh, 'rS', 'm '), R(ot2, 'rY', OTH)]), { mode: 'pt', groups: [{ group_id: 'g4', shown_name: 'たかお', keys: ['たかお', 'z9'] }] });
+    ok('DS19 S1 別の主の部屋で同じ字のたかおが別の人（U2）につながる時、組 {たかお} は誰にも使わない＝U1 と U2 は別の行 n1 ずつ・組の行に足されない', nm(G4, 'a ' + U1)?.n === 1 && nm(G4, 'a ' + U2)?.n === 1 && !(G4.ok && G4.names.some((x) => x.group_id === 'g4' && x.n > 0)), J(G4.ok && G4.names.map((x) => x.key + ':' + x.n)));
+    const rl = mk({ o1: 'たかお', o2: 'Q1', o3: 'Q2', o4: 'Q3', o5: 'たか2' }, 'sl', 100, W, { o5: { u: U1 } });
+    const RL = L.myNameStats(v2p([R(sh, 'rS', 'm '), R(rl, 'rL', 'm ')]), { mode: 'pt' });
+    ok('DS20 S2 その部屋で U1 が別の名（たか2）につながっていれば、その部屋のゲストのたかおは U1 へ寄せない（［違う］の後に別の名へつなぎ直して nf が消えた形）＝U1 n1・たかお n1', nm(RL, 'a ' + U1)?.n === 1 && nm(RL, 'たかお')?.n === 1, J(RL.ok && RL.names.map((x) => x.key + ':' + x.n)));
+    const MB = L.mergeBlocks(v2p(rowsBase), [['a ' + U1], ['q1']]);
+    ok('DS12 mergeBlocks も寄せた鍵で止める（U1 と Q1 が rA の卓で同席）', MB.ok && MB.blocks.some((b) => b.room_id === 'rA'), J(MB));
+  }
   if (!quiet) console.log('■ 速さ（試験 12）');
   const BP = bigPages(40, 2000);
   L.myNameStats(BP, { mode: 'pt' });
@@ -142,6 +217,13 @@ if (!self) {
     ['L2 leagues を見ない', "  if (f.leagues !== undefined && !f.leagues.includes(s.league_id)) return false;", ''],
     ['L2 leagues の形を見ない', "if (f.leagues !== undefined && !(Array.isArray(f.leagues) && f.leagues.length > 0 && f.leagues.every(isStr))) return false;", ''],
     ['L2 leagues を最初の1つだけ見る', '!f.leagues.includes(s.league_id)', 'f.leagues[0] !== s.league_id'],
+    ['S1 組へ寄る A の数を見ない', 'if (gs.size === 1 && gA.get(g).size === 1) out.set(a, g);', 'if (gs.size === 1) out.set(a, g);'],
+    ['S2 部屋でつながる人へも寄せる', ' && !linked.has([...t][0])) want.set', ') want.set'],
+    ['DUPSELF 寄せない', "const { keys, key, orig } = tableKeys(x, F);", "const { keys, key, orig } = tableKeys(x, null);"],
+    ['DUPSELF 2人でも寄せる', "if (t && t.size === 1 && ", "if (t && t.size >= 1 && "],
+    ['DUPSELF 主を見ない', "const fk = o + '\\u0000' + m.name_key;", "const fk = 'm \\u0000' + m.name_key;"],
+    ['DUPSELF nf を見ない', "&& !nf.has([...t][0])", ""],
+    ['DUPSELF ① アカウントの名の組を引かない', "const gOf = (k) => gi.get(k) || ag.get(k) || ", "const gOf = (k) => gi.get(k) || "],
     ['v の門なし', "if (c.v !== 2) return { ok: false, err: 'bad' };", ''],
     ['遅い（名前ごとになめ直す）', 'const w = walk(pages, filter, players, each);\n  if (w) return { ok: false, err: w };\n  const names = [];', 'for (let z = 0; z < 40; z++) walk(pages, filter, players, () => {}); const w = walk(pages, filter, players, each);\n  if (w) return { ok: false, err: w };\n  const names = [];'],
   ];

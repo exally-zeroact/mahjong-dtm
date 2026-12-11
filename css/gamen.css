@@ -21,6 +21,7 @@
 .inline { display: flex; align-items: center; gap: 8px; font-size: 16px; }
 .inline input { width: 96px; text-align: right; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips + .chips { margin-top: 8px; } /* 12-11 司さん「ひっついとるとかやめろや」＝続けて並ぶ札の組（名簿→前に使った名前）の縦の間も横と同じ 8px */
 .chips button, .btn-s {
   position: relative; min-height: 36px; padding: 0 14px; font-size: 14px; font-weight: 600;
   border: 1px solid var(--c-sen); border-radius: 18px; background: var(--c-men); color: var(--c-kon);
@@ -60,13 +61,14 @@
 .r-hyou-wrap { max-height: 644px; overflow: auto; -webkit-overflow-scrolling: touch; background: var(--c-men); border: 1px solid var(--c-sen); border-radius: 12px; }
 .r-hyou { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; table-layout: fixed; }
 .r-hyou th, .r-hyou td { padding: 0 2px; text-align: center; border-bottom: 1px solid var(--c-sen); }
-.r-hyou thead th { position: sticky; top: 0; z-index: 1; height: 40px; padding: 2px; font-size: 15px; font-weight: 700; line-height: 1.2; background: var(--c-men); white-space: normal; overflow-wrap: anywhere; word-break: break-all; } /* MIKIRE 12-07：長い名前は…で隠さず折り返して全部見せる（コンサルの決め） */
+.r-hyou thead th { position: sticky; top: 0; z-index: 1; height: 40px; padding: 2px; font-size: 15px; font-weight: 700; line-height: 1.2; background: var(--c-men); white-space: normal; } /* MIKIRE 12-07：長い名前は…で隠さず折り返して全部見せる（コンサルの決め） */
 .r-hyou thead th:first-child, .r-hyou tbody th, .r-hyou tfoot th { width: 42px; }
 .r-hyou tbody th { font-size: 14px; font-weight: 400; color: var(--c-ji-usui); }
 .r-hyou tbody td { height: 56px; }
 .r-hyou td b { display: block; white-space: nowrap; font-size: 17px; font-weight: 700; }
 /* 0回目の名前の列（押すと人を選ぶ）＝15px の字・高さ36・押す所は ::after で44 */
-.r-nm { position: relative; width: 100%; padding: 0 2px; font: inherit; font-size: 15px; font-weight: 700; border: 0; border-radius: 8px; background: transparent; color: var(--c-ji); height: auto; min-height: 36px; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; word-break: break-all; }
+.r-nm { position: relative; width: 100%; padding: 0 2px; font: inherit; font-size: 15px; font-weight: 700; border: 0; border-radius: 8px; background: transparent; color: var(--c-ji); height: auto; min-height: 36px; line-height: 1.2; white-space: normal; }
+.r-hyou .nm { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: keep-all; line-height: 1.5; } /* NAMEWRAP v3（12-11 司さん）：名前は1行・js の fitFive が5字の入る大きさにする・6字からは…（2行にしない） */
 .r-nm::after { content: ""; position: absolute; inset: -4px 0; }
 .r-nm-add { font-size: 14px; background: var(--c-seg); color: var(--c-kon); }
 .r-hyou td small { display: block; margin-top: 2px; font-size: 11px; line-height: 1.2; color: var(--c-ji-usui); white-space: nowrap; } /* MIKIRE S2：数の途中で折らない＝入らない時は js/fit-num.mjs が縮め、空白の所で折る */
@@ -103,6 +105,11 @@
 .r-pay li b { font-variant-numeric: tabular-nums; }
 /* 点を入れる */
 .chips button[aria-pressed="true"] { background: var(--c-kon); color: var(--c-kon-ji); border-color: var(--c-kon); }
+/* LGSEATMARK（12-11 司さん「誰が残っとるか誰が何卓におるか分かりやすく」）：リーグの日、他の卓に座っている人の札＝灰の地＋右に小さく「卓n」（色だけに頼らず字でも分かる・HIG）。空いている人は白のまま＝残りの人。押せるのは今まで通り */
+.chips button[data-at] { display: inline-flex; align-items: center; gap: 6px; background: var(--c-seg); color: var(--c-ji-usui); border-color: var(--c-seg); }
+.chips button[data-at]::before { content: attr(data-at); order: 1; font-size: 12px; line-height: 18px; font-weight: 600; padding: 0 6px; border-radius: 9px; background: var(--c-men); color: var(--c-ji-usui); white-space: nowrap; }
+.chips button[data-at][aria-pressed="true"] { background: var(--c-kon); color: var(--c-kon-ji); border-color: var(--c-kon); }
+.chips button[data-at][aria-pressed="true"]::before { background: var(--c-kon-usui); color: var(--c-kon); }
 
 /* ── 絵 v122・v153・v155・v154 の型（11-20 夜・作り直し）── */
 .seg button[aria-checked="true"] { background: var(--c-men); color: var(--c-kon); box-shadow: 0 1px 3px var(--c-kage); }
@@ -141,7 +148,7 @@ a.bar-r { display: inline-flex; align-items: center; text-decoration: none; }
 /* A13（11-23 司さん「もっと点数に近づけろ」・絵 mahjong_nyuryoku_kamicha_v2/v3）＝名前｜上家｜点｜pt */
 .r-er { display: grid; grid-template-columns: minmax(0, 1fr) auto 118px; align-items: center; gap: 6px; min-height: 52px; padding: 0 12px; font-size: 16px; border-bottom: 1px solid var(--c-sen); }
 .r-er:last-child { border-bottom: 0; }
-.r-er-n { min-width: 0; font-weight: 700; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; word-break: break-all; }
+.r-er-n { min-width: 0; font-weight: 700; line-height: 1.25; white-space: nowrap; } /* NAMEWRAP 12-11：名前は1行＝js の fitNums が縮め、10px でも入らない時だけ折る */
 .r-er-v { justify-self: stretch; width: 100%; min-width: 0; min-height: 44px; /* SIZE44：17〜18px の字の欄は高さ44（司さん 11-19 の決まり・SIM-ZEN G2 NG6） */ padding: 0 12px; font-family: inherit; color: var(--c-ji); background: var(--c-men); text-align: right; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; border: 1.5px solid var(--c-sen); border-radius: 10px; }
 .r-er-v:focus { border-color: var(--c-kin); background: var(--c-man); outline: 0; }
 /* アプリの数字鍵盤（司さん 11-21 夜・定め gamen_kenban_sadame.md）＝字 24px・鍵 60px（2.5）・間 6px・下は安全域 */
@@ -279,6 +286,7 @@ html.mj-swband-on .nm-gate { padding-bottom: calc(16px + var(--mj-swband-h)); }
 .lg-owari { margin-left: 8px; font-size: 12px; font-weight: 600; }
 .lg-heya { font-size: 12px; font-weight: 600; } /* A24③ 見出しは「部屋 ○○」と小さく・行の主はリーグの名 */
 .lg-roster .lg-mem { flex-wrap: wrap; }
+.lg-roster .lg-mem .row-name { min-width: 0; max-width: 100%; white-space: nowrap; } /* NAMEWRAP 12-11：名前は1行＝js の fitNums が縮める */
 .lg-roster .lg-ed { flex-wrap: wrap; gap: 8px; }
 .lg-roster .lg-ed .h-in { flex: 1 1 140px; }
 .lg-gone { margin-left: 28px; }
@@ -479,5 +487,30 @@ html.mj-swband-on .nm-gate { padding-bottom: calc(16px + var(--mj-swband-h)); }
 .r-mochi-li > .b, .r-hist-what, .r-mbrow > .row-name { min-width: 0; overflow-wrap: anywhere; }
 .chips button { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
 .r-tc th { white-space: normal; }
-.r-tc td:first-child { white-space: normal; overflow-wrap: anywhere; text-align: left; } /* 途中経過の順位表＝名の欄だけ折り返し、数の欄は1行 */
+.r-tc td:first-child { white-space: nowrap; text-align: left; } /* NAMEWRAP 12-11：名の欄も1行（名前を字の途中で折らない）＝広すぎる時は js の fitWide が名前を縮める */
 .r-sec-n { margin-left: 1em; } /* 名簿の見出しの「n／4」＝前の全角空白は行末で箱の外へぶら下がる（280で12px）＝空白をやめて間は余白で取る */
+/* LGTAKUWAKE v5（12-11 13:30 司さん「卓ごとの始めるのけて・名前登録などを縦を狭く・青丸のとこに対局を始めるボタン」）：行＝［卓n］｜人の枠（揃った列）。選んでいる行は帯ごと色。札（空いている人）は行の下。一番下に1つの［対局を始める］ */
+.r-lw-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.r-lw-row { display: grid; grid-template-columns: 44px repeat(var(--lw-w), minmax(0, 1fr)); gap: 4px; align-items: center; min-height: 44px; padding: 4px; border-radius: 10px; }
+.r-lw-row + .r-lw-row { margin-top: 2px; }
+.r-lw-row[aria-current="true"] { background: var(--c-kon-usui); }
+.r-lw-row .r-tk { justify-content: center; padding: 0; }
+.r-lw-slot { position: relative; height: 36px; min-width: 0; padding: 0 2px; white-space: nowrap; font: inherit; font-size: 14px; font-weight: 600; border: 1px solid var(--c-sen); border-radius: 18px; background: var(--c-men); color: var(--c-kon); }
+.r-lw-slot > span { display: block; overflow: hidden; white-space: nowrap; word-break: keep-all; text-overflow: ellipsis; } /* NAMEWRAP v3 と同じ：5字までは lwFit が入れる・6字からは… */
+.r-lw-slot::after { content: ""; position: absolute; inset: -4px 0; }
+.r-lw-empty { border-style: dashed; background: transparent; opacity: .6; }
+.r-lw-none { display: block; }
+/* 下の欄は縦を詰める（釦の高さ 16px 字→44・入力の字 17px はそのまま） */
+.r-lw-low .sec { margin: 6px 4px 4px; }
+.r-lw-low .err:empty { display: none; }
+.r-lw-low .r-in { min-height: 46px; }
+.r-lw-low #pAdd { width: 100%; margin-top: 6px; }
+.r-lw-low #pCand:empty { display: none; }
+.r-lw-start { margin-top: 12px; }
+.r-lw-start #pLwGo { width: 100%; }
+.r-lw-start #pLwGo:disabled { opacity: .45; }
+/* 狭い幅（280〜340）：名前を折らずに枠へ入れる＝卓の札の列とすき間を詰めて人の枠を広げる */
+@media (max-width: 340px) {
+  .r-lw-row { grid-template-columns: 36px repeat(var(--lw-w), minmax(0, 1fr)); gap: 2px; padding: 2px; }
+  .r-lw-slot { padding: 0; }
+}

@@ -1321,6 +1321,7 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     if (LG && isL() && !shut() && !lgGone()) h += lgEndHtml('r'); // LEAGUE-SHUURYOU §2(a)：L・終えていない時はいつも（半荘の無い日でも）・［対局を中断］の下
     el.innerHTML = h;
     fitNums(el, '.r-w-big'); // 4g
+    fitNums(el, '.r-cnt'); // LGCHIPALL：280 で「+99」「−100」が［−］［＋］の間に入らない時だけ字を縮める（数の箱は 28px より細くしない）
     hyouAll(el); // BIG8-YOMU（12-12 コンサル「読めん」）：表の数は 10px より小さくしない＝4人の表に入らない時は人を縦に並べる形（.r-stk）
     const wrap = el.querySelector('.r-hyou-wrap');
     if (wrap) wrap.scrollTop = wrap.scrollHeight;
@@ -1883,7 +1884,7 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
   const KINDS = [{ kind: 'chip', label: 'チップ' }, { kind: 'shugi', label: '祝儀' }]; // A29：やきとりも窓の行でなく点の行の［焼鳥］釦（hanchanView の yakiPt） // E1（A19）：飛び賞は窓の行でなく点の行の［飛び賞］釦（hanchanView の tobiPt）
   const perOf = (v, kind) => (kind === 'chip' ? R.chip_pt10 : kind === 'shugi' ? R.shugi_pt10 : (v.tableForSeisan || {})[kind + '_pt10']);
   function renderWindows(v) {
-    // LGMOVEPT（lgmovept_sadame v1.4 §1・§4）：リーグの頁の卓＝窓の額はその日の全卓の和・家の卓でない人は「卓Nで表示」（± はそのまま）。renderCheck・精算の釦は元の v のまま
+    // LGMOVEPT（lgmovept_sadame v1.4 §1・§4）：リーグの頁の卓＝窓の額はその日の全卓の和・家の卓でない人も同じ形で額を出す（12-13 司さん「リーグのここの表示も全部見せろ」LGCHIPALL・lib の away は画面で使わない）。renderCheck・精算の釦は元の v のまま
     if (table && lgDay(table)) { const d = leagueDayWindows(st, table.table_id); if (d) v = { ...v, ...d }; }
     // 足し①（終えた部屋に送れていない点が在る）＝この端末の額は部屋の額と違う＝窓は名前だけと赤い1行（v4 止め4）
     if (closedHold()) return '<div class="r-mado" data-nmg>' + seatWin(v).map((w) => '<div class="r-w"><div class="r-w-name">' + N5(w.name) + '</div></div>').join('') + '</div><p class="r-check bad" id="rMadoNo">この端末の点の一部が部屋に入っていないので、額は出しません。</p>';
@@ -1895,7 +1896,7 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     let h = '<div class="r-mado" data-nmg>';
     for (const w of seatWin(v)) {
       const big = ten ? fmt(w.big) : fmtPt(w.big) + '<small>pt</small>';
-      h += '<div class="r-w"><div class="r-w-name">' + N5(w.name) + '</div>' + (w.away ? '<div class="r-w-away">' + esc(w.away.label) + 'で表示</div>' :
+      h += '<div class="r-w"><div class="r-w-name">' + N5(w.name) + '</div>' + (
         '<div class="r-w-big ' + sign(w.big) + (w.dim ? ' dim' : '') + '">' + big + (w.dim ? '<span class="r-bang" aria-label="' + (v.custWait || (v.cust || []).some((c) => c.ng) ? 'チップ・祝儀・やきとり・飛び賞・自由な項目のどれかが合わないか数えられません' : 'チップ・祝儀・やきとり・飛び賞のどれかの合計が合いません') + '">!</span>' : '') + '</div>');
       // ③-2：やきとりはチップと同じ行（chip → shugi → yaki）。1枚の pt10 は lib の tableForSeisan.yaki_pt10（lib と同じ数）
       for (const { kind, label } of KINDS) {
@@ -1903,10 +1904,10 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
         const per = perOf(v, kind);
         const val = ten ? w[kind + 'Big'] : w[kind + 'Pt10'];
         const valText = val === 0 ? '0' : (ten ? fmt(val) : fmtPt(val));
-        h += '<div class="r-w-k">' + label + '<span>1枚＝' + unit(per) + '</span></div><div class="r-w-row">' +
+        h += '<div class="r-w-k">' + label + '<span>1枚＝' + unit(per) + '</span></div><div class="r-w-row"><span class="r-w-pmg">' + // LGCHIPALL：［−］数［＋］は1つの塊（280 で［＋］だけ次の行へ落ちない）・入らない時は数の字を縮める（fitNums '.r-cnt'）
           (shut() ? '' : '<button class="r-pm" data-m="' + esc(w.member_id) + '" data-k="' + kind + '" data-a="-1"' + pmOff + ' aria-label="' + esc(w.name) + 'の' + label + 'を減らす">−</button>') + // 終えた部屋は［−］［＋］を出さない
           '<span class="r-cnt">' + fmtCnt(w[kind]) + '</span>' +
-          (shut() ? '' : '<button class="r-pm" data-m="' + esc(w.member_id) + '" data-k="' + kind + '" data-a="1"' + pmOff + ' aria-label="' + esc(w.name) + 'の' + label + 'を増やす">＋</button>') +
+          (shut() ? '' : '<button class="r-pm" data-m="' + esc(w.member_id) + '" data-k="' + kind + '" data-a="1"' + pmOff + ' aria-label="' + esc(w.name) + 'の' + label + 'を増やす">＋</button>') + '</span>' +
           '<span class="r-w-val ' + (val === 0 ? 'zero' : sign(val)) + '">' + valText + '</span></div>';
       }
       // mochi §1-9【4.2 単位】：卓のレートか紙のレートが無い時は大きい数に足さず別の行（pt と点を1つの数にしない）

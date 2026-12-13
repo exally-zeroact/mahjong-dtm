@@ -177,7 +177,7 @@ let mjWrite = async function (dev, uid, a) {
   const res = { ok: true, read_ver: R.read_ver }; R.results.set(a.p_op_id, res); return res;
 }
 function myRooms(uid) {
-  return { ok: true, rooms: [...DB.entries()].filter(([, R]) => roleOf(R, uid)).map(([rid, R], i) => ({ room_id: rid, kind: R.kind, name: R.name, role: roleOf(R, uid), closed: R.closed, created_at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), last_write_at: null })) };
+  return { ok: true, rooms: [...DB.entries()].filter(([, R]) => roleOf(R, uid)).map(([rid, R], i) => ({ room_id: rid, kind: R.kind, name: R.name, role: roleOf(R, uid), closed: R.closed, created_at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), last_write_at: null, ...('lg_name' in R ? { lg_name: R.lg_name } : {}) })) };   // LGSHARE-DB：倉庫が lg_name を返す形（R に鍵が在る時だけ＝鍵の無い古い倉庫も試せる）
 }
 const srv = http.createServer(async (q, r) => {
   let u = decodeURIComponent(q.url.split('?')[0]);
@@ -391,20 +391,35 @@ async function run(br, port) {
       ok('L2 違う名には作った日時を出さない', subs.some((t) => t.startsWith('土曜リーグ|') && !t.includes('作った')), subs);
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
 
-    // L3 A24③ 一覧の見出しは「部屋 ○○」と小さく・行の主はリーグの名
+    // L3 LGSHARE（12-13 司さん「リーグから入ったら部屋は関係ない」）：一覧に「部屋 ○○」の見出しを出さない・隠れた部屋はリーグの名を控える（ホームの続きの部屋に使う）
     if (want('L3')) try { NM = 'L3';
       DB.clear(); mkRoom('ra'); mkLeague('ra', { league_id: LID, name: '金曜リーグ', rules: LR4 });
       const A = await device('A3', 'u1');
       await openList(A.pg);
-      const hd = await A.pg.evaluate(() => { const h = document.querySelector('[data-heya]'), n = document.querySelector('.lg-row .row-name'); return h && n ? { t: h.textContent, hs: parseFloat(getComputedStyle(h).fontSize), ns: parseFloat(getComputedStyle(n).fontSize) } : null; });
-      ok('L3 見出しは「部屋 会ra」', hd && hd.t.startsWith('部屋 会ra'), hd);
-      ok('L3 見出しはリーグの名より小さい', hd && hd.hs < hd.ns, hd);
+      const hd = await A.pg.evaluate(() => ({ heya: document.querySelectorAll('[data-heya], .lg-heya, #vList h3').length, txt: document.querySelector('#vList').textContent, row: !!document.querySelector('.lg-row .row-name') }));
+      ok('L3 見出し（部屋の名）を出さない', hd.heya === 0 && hd.row && !hd.txt.includes('会ra'), hd);
       await shot(A.pg, 'list');
-      // 11-27 23時 司さん：部屋の名が無い時の既定は「do the math」（見出しの「部屋 」は変えない）
-      DB.get('ra').name = null; DB.get('ra').read_ver++;
+      ok('L3 ふつうの部屋はリーグの名を控えない', await A.pg.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mj-lgroom:')).length) === 0);
+      DB.get('ra').name = '金曜リーグ ebdb1'; DB.get('ra').read_ver++;
       await openList(A.pg);
-      const hd2 = await A.pg.evaluate(() => { const h = document.querySelector('[data-heya]'); return h ? h.textContent : null; });
-      ok('L3 名の無い部屋の見出しは「部屋 do the math」', !!hd2 && hd2.startsWith('部屋 do the math'), hd2);
+      const lg = await A.pg.evaluate(() => ({ v: localStorage.getItem('mj-lgroom:u1:ra'), txt: document.querySelector('#vList').textContent }));
+      ok('L3 隠れた部屋はリーグの名を控え、部屋の名は出さない', lg.v === '金曜リーグ' && !lg.txt.includes('ebdb1'), lg);
+    } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
+
+    // L3b LGSHARE-DB（lgshare_db_sadame v1.1 §3 S1・§4）：ホームのカードは倉庫の lg_name を正に＝控えの空い端末でもリーグの名・倉庫が null なら控えの古い名へ落ちない
+    if (want('L3b')) try { NM = 'L3b';
+      const card = async (pg) => { await pg.goto(`http://127.0.0.1:${port}/index.html`); await pg.waitForSelector('.h-card[data-rid="ra"] .h-r'); return txt(pg, '.h-card[data-rid="ra"] .h-r'); };
+      DB.clear(); mkRoom('ra'); Object.assign(DB.get('ra'), { name: '金曜リーグ ebdb1', lg_name: '金曜リーグ' });
+      const A = await device('A3b', 'u1');
+      const t1 = await card(A.pg);
+      ok('L3b ① 控えの空い端末でも倉庫の lg_name（リーグの名）', t1 === '金曜リーグ', t1);
+      DB.get('ra').lg_name = null;
+      await A.pg.evaluate(() => localStorage.setItem('mj-lgroom:u1:ra', '古いリーグ'));
+      const t2 = await card(A.pg);
+      ok('L3b ② 倉庫が lg_name null なら控えの古い名でなく部屋の名', t2 === '金曜リーグ ebdb1', t2);
+      delete DB.get('ra').lg_name;
+      const t3 = await card(A.pg);
+      ok('L3b ③ 鍵の無い古い倉庫は控え（一覧が置いた名）', t3 === '古いリーグ', t3);
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
 
     // L4 A25 名前を直す（member_rename・同じ名は dup の字・点は人に付いたまま）
@@ -757,9 +772,11 @@ const MUT = [
   { file: G, from: "const twin = (nameN.get(nk(l)) || 0) > 1;", to: 'const twin = false;', name: '同じ名に作った日時を出さない（L2）', only: 'L2' },
   { file: G, from: "const twin = (nameN.get(nk(l)) || 0) > 1;", to: 'const twin = true;', name: '違う名にも作った日時を出す（L2）', only: 'L2' },
   { file: G, from: "  return { val: { name, rank_by: form.rank,", to: "  if (rooms.get(form.rid).read.leagues.some((l) => !l.voided && String(l.name).trim() === name)) return { err: 'x' }; return { val: { name, rank_by: form.rank,", name: '同じ名の止めを戻す（L2）', only: 'L2' },
-  { file: G, from: 'data-heya>部屋 \' + esc(roomName(x))', to: 'data-heya>\' + esc(roomName(x))', name: '見出しに「部屋」を付けない（L3）', only: 'L3' },
-  { file: G, from: "const ROOM_DEFAULT = 'do the math';", to: "const ROOM_DEFAULT = '部屋';", name: '名の無い部屋を「部屋」と出す（L3）', only: 'L3' },
-  { file: 'css/gamen.css', from: '.lg-heya { font-size: 12px;', to: '.lg-heya { font-size: 18px;', name: '見出しをリーグの名より大きくする（L3）', only: 'L3' },
+  { file: G, from: "h += '<section class=\"lg-room\" data-room=\"' + esc(rid) + '\"><div class=\"list\">';", to: "h += '<section class=\"lg-room\" data-room=\"' + esc(rid) + '\"><h3 class=\"sec lg-heya\" data-heya>部屋 ' + esc(roomName(x)) + '</h3><div class=\"list\">';", name: 'LGSHARE 見出し「部屋 ○○」を戻す（L3）', only: 'L3' },
+  { file: G, from: "if (me && allL.length === 1 && isHiddenName(roomName(x))) rememberLgRoom(me.id, rid, allL[0].name);", to: '', name: 'LGSHARE 隠れた部屋のリーグの名を控えない（L3）', only: 'L3' },
+  { file: G, from: "if (me && allL.length === 1 && isHiddenName(roomName(x)))", to: "if (me && allL.length === 1)", name: 'LGSHARE ふつうの部屋もリーグの名で控える（L3）', only: 'L3' },
+  { file: 'js/gamen-home.mjs', from: "return card(r.room_id, dbName(uid, r, lx),", to: "return card(r.room_id, cardName(uid, r, lx),", name: 'LGSHARE-DB 倉庫の lg_name を見ない（L3b）', only: 'L3b' },
+  { file: 'js/gamen-home.mjs', from: "r.lg_name.trim() : nameOf(r)) : cardName(uid, r, lx));", to: "r.lg_name.trim() : cardName(uid, r, lx)) : cardName(uid, r, lx));", name: 'LGSHARE-DB 倉庫が null の時に控えへ落ちる（L3b）', only: 'L3b' },
   { file: G, from: "rosterSend(b.dataset.r, b.dataset.rnok, 'rename', memberOp.rename(b.dataset.rnok, c.name));", to: '', name: '名前を直すを送らない（L4）', only: 'L4' },
   { file: G, from: "if (kind === 'rename' && typeof ed.old === 'string' && op && op.op === 'member_rename') namesRename(me.id, ed.old, op.name);", to: '', name: 'A33 直しても前に使った名前を替えない（L4）', only: 'L4' },
   { file: 'lib/meibo.mjs', from: "  if (e === 'dup') return MEIBO_ERR.dup;\n", to: '', name: '名の dup に字を出さない（L4）', only: 'L4' },

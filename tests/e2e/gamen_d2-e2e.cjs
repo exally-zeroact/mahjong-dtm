@@ -430,10 +430,12 @@ async function run(br, port) {
       const rr = (i) => (DB.get('r7').st.tables.find((t) => t.table_id === ta[i].table_id) || { rules: {} }).rules;
       ok('LGMIX T7 倉庫の卓5は 4人（yon3 無し）・卓6は 3人', rr(1).players === 4 && !rr(1).yon3 && rr(2).players === 3, [rr(1), rr(2)]);
       // 途中の人数替え（A35 §3-2）：主の卓1で［4人3打ち］を押すと始まりは rules_alt2（持ち点 35000）
+      await A.pg.waitForFunction(() => document.querySelectorAll('#rTaku [data-tk]').length === 6, null, { timeout: 8000 }).catch(() => {}); // 卓4〜6 を足した知らせが画面に届いてから（届く前に開くと、後の描き直しでルールの欄が閉じる＝CI の WebKit で値 ""・57c7c11 CI 49261164414）
       await tapTab(A.pg, T(1));
       await A.pg.click('#barR'); await A.pg.waitForSelector('#rRules');
       await A.pg.click('#rRules [data-players=\'"4y"\']');
       await A.pg.click('#rRules [data-open="ps"]'); await A.pg.waitForSelector('#rStart');
+      await A.pg.waitForFunction(() => ((document.getElementById('rStart') || {}).value || '') !== '', null, { timeout: 5000 }).catch(() => {}); // CI の WebKit で欄が出た直後に読むと値が "" の時がある（57c7c11 CI 49261164414）＝入るまで待つ（入らなければ下の ok が赤）
       const sp = await A.pg.evaluate(() => (document.getElementById('rStart') || {}).value || '');
       ok('LGMIX T7 リーグの日に途中で4人3打ちへ替えると持ち点はその日の rules_alt2（35,000）', sp.replace(/[^0-9]/g, '') === '35000', sp);
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
@@ -729,6 +731,32 @@ async function run(br, port) {
       ok('T16 リーグ＝sid の日の tid の卓（卓2）を開く・日を選べる', (await onTab(L.pg)) === T(72) && (await has(L.pg, '#rDay')), await tabs(L.pg));
       await L.pg.click('#barBack'); await waitFor(async () => L.pg.url().includes('/senseki.html'), 5000);
       ok('T16 リーグの ‹ も /senseki.html?sk=', new URL(L.pg.url()).pathname === '/senseki.html' && new URL(L.pg.url()).searchParams.get('sk') === SK, L.pg.url());
+      // HISTMINE（司さん 12-14「つかさから入った対局の履歴ならおれの対局だけを見せるようにしろ」）：hs＝戦績の行で数えたその人の半荘＝その半荘だけ・座っていない卓の札も回戦の釦も日を選ぶも対局履歴の釦も出さない
+      const MS = [U(1641), U(1642)];
+      mkRoom('r16m'); mkLeague('r16m', { league_id: LID, rules: LR4 });
+      seed('r16m', [day(MS[0], '2026-11-21'), tb(T(81), MS[0], '卓1'), tb(T(82), MS[0], '卓2'), seats(T(81), M.slice(0, 4)), seats(T(82), M.slice(4, 8)),
+        H(U(1643), T(81), M.slice(0, 4), [44100, 30000, 20000, 5900]), H(U(1644), T(82), M.slice(4, 8), [46200, 30000, 20000, 3800]), H(U(1645), T(81), M.slice(1, 5), [44300, 30000, 20000, 5700]), { op: 'settle_snap', session_id: MS[0], rev: 1, content: { ten: {}, pay: [] }, used: {}, missing: [] }, day(MS[1]), tb(T(83), MS[1], '卓1')]);
+      const urlM = (hs) => url('r16m', MS[0], T(81), LID) + (hs ? '&hs=' + encodeURIComponent(hs) : '');
+      const P = await device('P16', 'u1', {});
+      await P.pg.goto(urlM(U(1643)));
+      await P.pg.waitForSelector('#rTaku [data-tk]'); await waitFor(async () => ((await txt(P.pg, '#vRoom')) || '').includes('44,100'), 6000); await sleep(600);
+      const bodyM = (await txt(P.pg, '#vRoom')) || '';
+      const ktM = await P.pg.evaluate(() => [...document.querySelectorAll('#vRoom .r-kt-pg')].map((b) => b.dataset.nm)); // TAKUSWIPE：回戦の表の卓（左右に動かす頁）
+      ok('T16 HISTMINE hs＝その人の半荘だけ（44,100 は出る・座っていない半荘 44,300 と卓2 の 46,200 は出ない）', bodyM.includes('44,100') && !bodyM.includes('44,300') && !bodyM.includes('46,200'), bodyM.slice(0, 300));
+      ok('T16 HISTMINE 座っていない卓（卓2）の札も回戦の表（左右の頁）も出さない', JSON.stringify((await tabs(P.pg)).map((x) => x.tid)) === JSON.stringify([T(81)]) && JSON.stringify(ktM) === JSON.stringify(['卓1']), [await tabs(P.pg), ktM]);
+      ok('T16 HISTMINE 日を選ぶ・対局履歴の釦を出さない', !(await has(P.pg, '#rDay')) && !(await has(P.pg, '#rRireki')), [await has(P.pg, '#rDay'), await has(P.pg, '#rRireki')]);
+      ok('T16 HISTMINE 表の列＝その半荘に座った4人・計＝その半荘の点', (await P.pg.$$eval('#vRoom .r-hyou thead th', (a) => a.length)) === 5, await P.pg.$$eval('#vRoom .r-hyou thead th', (a) => a.map((x) => x.textContent)));
+      ok('T16 HISTMINE 表の下の ± の札・✓合計0 を出さない（札は卓の全部＝座っていない人が出る・12-14 本物の絵）', !(await has(P.pg, '#vRoom .r-mado')) && !(await has(P.pg, '#vRoom .r-check.ok')), [await has(P.pg, '#vRoom .r-mado'), await has(P.pg, '#vRoom .r-check.ok')]);
+      await P.pg.reload(); await P.pg.waitForSelector('#rTaku [data-tk]'); await waitFor(async () => ((await txt(P.pg, '#vRoom')) || '').includes('44,100'), 6000); await sleep(400);
+      ok('T16 HISTMINE 読み直しても hs が URL に残り同じ中身', new URL(P.pg.url()).searchParams.get('hs') === U(1643) && !((await txt(P.pg, '#vRoom')) || '').includes('44,300'), P.pg.url());
+      const Q = await device('Q16', 'u1', {});
+      await Q.pg.goto(urlM(''));
+      await Q.pg.waitForSelector('#rTaku [data-tk]'); await waitFor(async () => ((await txt(Q.pg, '#vRoom')) || '').includes('44,300'), 6000); await sleep(400);
+      ok('T16 HISTMINE hs が無い（古い URL）＝今まで通り卓の全部・卓2 の札・日を選ぶが在る', ((await txt(Q.pg, '#vRoom')) || '').includes('44,100') && (await tabs(Q.pg)).length === 2 && (await has(Q.pg, '#rDay')) && (await has(Q.pg, '#vRoom .r-mado')), [await tabs(Q.pg), await has(Q.pg, '#rDay')]);
+      const R = await device('R16', 'u1', {});
+      await R.pg.goto(`http://127.0.0.1:${port}/taikyoku.html?room=r16m&league=${LID}&view=1&sid=${MS[0]}&tid=${T(81)}&hs=${U(1643)}`);
+      await R.pg.waitForSelector('#rTaku [data-tk]'); await waitFor(async () => ((await txt(R.pg, '#vRoom')) || '').includes('44,300'), 6000); await sleep(400);
+      ok('T16 HISTMINE from=hist でない（リーグの内容）は hs を見ない＝卓の全部', ((await txt(R.pg, '#vRoom')) || '').includes('44,100') && (await tabs(R.pg)).length === 2, await tabs(R.pg));
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
     // T17 LGSHARE（12-13 司さん「リーグの共有が別の部屋みたいに見える」）：リーグの卓の［共有］＝見出し「リーグ名」・リーグの名・パスの行なし・URL に ?league=（隠れた部屋もふつうの部屋も）
     if (want('T17')) try { NM = 'T17';
@@ -808,6 +836,13 @@ const MUT = [
   { file: 'js/gamen-taikyoku.mjs', from: '      if (!room && room0 && room0.fromDb && viewQ) {', to: '      if (false) {', name: 'HISTVIEW 見るだけでも控えに足す（rememberRoom・T16）', only: 'T16' },
   { file: 'js/gamen-taikyoku.mjs', from: "(viewQ ? '&view=1' + (fromList", to: "(viewQ && lid ? '&view=1' + (fromList", name: 'HISTVIEW replaceState で view を落とす（T16）', only: 'T16' },
   { file: 'js/gamen-taikyoku.mjs', from: "  bar(fromHist ? { back: '戦績', onBack: toHist, title: '対局' } : { back: 'ホーム', title: '対局' });", to: "  bar({ back: 'ホーム', title: '対局' });", name: 'HISTVIEW 読む間・gone の ‹ をホームに（T16）', only: 'T16' },
+  { file: G, from: '  const MINE = VIEW && fromHist === true &&', to: '  const MINE = false &&', name: 'HISTMINE hs を見ない（T16）', only: 'T16' },
+  { file: G, from: '    const rows = v.rows.filter((x) => MINE.has(x.hanchan_id));', to: '    const rows = v.rows;', name: 'HISTMINE 行を絞らない（T16）', only: 'T16' },
+  { file: G, from: '{ if (!MINE) return true; const ids', to: '{ return true; const ids', name: 'HISTMINE 座っていない卓の札も出す（T16）', only: 'T16' },
+  { file: G, from: "    if (!VIEW || !LG || MINE) return '';", to: "    if (!VIEW || !LG) return '';", name: 'HISTMINE 日を選ぶを出す（T16）', only: 'T16' },
+  { file: G, from: "(!MINE || r.liveIds.some((id) => MINE.has(id)))", to: 'true', name: 'HISTMINE 回戦の横に座っていない卓の釦も出す（T16）', only: 'T16' },
+  { file: G, from: '    if (!MINE && (v.windows.length || v.seatPeople.length)) h += renderWindows(v);', to: '    if ((v.windows.length || v.seatPeople.length)) h += renderWindows(v);', name: 'HISTMINE 表の下の札を出す（T16）', only: 'T16' },
+  { file: 'js/gamen-taikyoku.mjs', from: " + vq('sk') + vq('hs') :", to: " + vq('sk') :", name: 'HISTMINE replaceState で hs を落とす（T16）', only: 'T16' },
 ];
 (async () => {
   LIB = await import(pathToFileURL(path.join(ROOT, 'lib/room-state.mjs')).href);

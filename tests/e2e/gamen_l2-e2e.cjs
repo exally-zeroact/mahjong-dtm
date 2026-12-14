@@ -749,10 +749,36 @@ async function run(br, port) {
       await A.pg.goto(`http://127.0.0.1:${port}/taikyoku.html?room=l15&league=${LID}&view=1`); await A.pg.waitForSelector('#vRoom .r-top');
       await waitFor(() => has(A.pg, '.r-kai-h'), 5000);
       const hk = await A.pg.evaluate(() => [...document.querySelectorAll('#vRoom .r-kai-h')].map((e) => e.textContent));
-      ok('L15 見出し＝1回戦・2回戦（縦）・表が2つ', JSON.stringify(hk) === JSON.stringify(['1回戦', '2回戦']) && (await A.pg.$$('#vRoom .r-hyou')).length === 2, hk);
-      ok('L15 行＝1回戦 1回／2回戦 1回・2回（回戦の中の番号）', JSON.stringify(await nos(A.pg)) === JSON.stringify(['1回', '1回', '2回']), await nos(A.pg));
+      ok('L15 見出し＝1回戦・2回戦（縦）・表は回戦の卓ごと（TAKUSWIPE：1回戦 卓1・卓2／2回戦 卓1＝3つ）', JSON.stringify(hk) === JSON.stringify(['1回戦', '2回戦']) && (await A.pg.$$('#vRoom .r-hyou')).length === 3, hk);
+      ok('L15 行＝1回戦 卓1 1回・卓2 1回／2回戦 卓1 1回・2回（回戦の中の番号）', JSON.stringify(await nos(A.pg)) === JSON.stringify(['1回', '1回', '1回', '2回']), await nos(A.pg));
       ok('L15 見るだけ＝入れる釦も［次の対局へ］も無い（L が開いても）・▾ なし', !(await has(A.pg, '#rAdd')) && !(await has(A.pg, '#rNext')) && !(await has(A.pg, '#vRoom select')));
       await shot(A.pg, 'l15_view');
+    } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
+    // L15k KAISENTAKU（司さん 12-14「1回戦って書いてるところの横に1卓も2卓も（ある卓分）ボタンを作って並べて見せれるようにしろ」）：見るだけのリーグの日
+    //   1回戦＝卓1・卓2 に半荘・2回戦＝卓1 だけ＝1回戦の横に［卓1］［卓2］・2回戦の横に［卓1］だけ／押す＝その回戦の表だけその卓に替わる・他の回戦はそのまま／対局履歴の釦は出さない
+    if (want('L15k')) try { NM = 'L15k';
+      mkRoom('l15k'); mkLeague('l15k', { league_id: LID, rules: LR4 });
+      seed('l15k', [day(S1), tb(T(1), S1, '卓1'), tb(T(2), S1, '卓2'), seats(T(1), M.slice(0, 4)), seats(T(2), M.slice(4, 8))]); kaiOn('l15k');
+      seed('l15k', [H(U(381), T(1), M.slice(0, 4), [41100, 30000, 20000, 8900]), H(U(382), T(2), M.slice(4, 8), [42200, 30000, 20000, 7800]), NX(T(1), 2), NX(T(2), 2), H(U(383), T(1), M.slice(0, 4), [43300, 30000, 20000, 6700])]);
+      const A = await device('L15k', 'u1', seedOf('u1', 'l15k'));
+      await A.pg.goto(`http://127.0.0.1:${port}/taikyoku.html?room=l15k&league=${LID}&view=1&tid=${T(1)}`); await A.pg.waitForSelector('#vRoom .r-top');
+      await waitFor(() => has(A.pg, '.r-kt-sw'), 5000); await sleep(400);
+      // TAKUSWIPE（司さん 12-14「N回戦のよこのボタンはその卓の数字が出るようにだけして、卓はスクロールで動かして」）：横は今見えている卓の名だけ・表は1卓ずつ左右に動かす
+      const kt = () => A.pg.evaluate(() => [...document.querySelectorAll('#vRoom .r-kt-kai')].map((s) => { const sw = s.querySelector('.r-kt-sw'), a = sw.getBoundingClientRect(), pgs = [...sw.querySelectorAll(':scope > .r-kt-pg')]; const vis = pgs.filter((q) => { const r = q.getBoundingClientRect(); return r.left >= a.left - 2 && r.right <= a.right + 2; }); return { h: s.querySelector('.r-kai-h').textContent, nm: (s.querySelector('.r-kt-nm') || {}).textContent, n: pgs.length, v: vis.map((q) => q.dataset.nm), t: vis.map((q) => q.textContent).join('|'), w: pgs.map((q) => Math.round(q.getBoundingClientRect().width) - Math.round(sw.clientWidth)) }; }));
+      const k0 = await kt();
+      ok('L15k 1回戦の横は卓1（今見えている卓）・表は2卓分・2回戦は卓1 だけ・釦の列は無い', JSON.stringify(k0.map((x) => [x.h, x.nm, x.n, x.v])) === JSON.stringify([['1回戦', '卓1', 2, ['卓1']], ['2回戦', '卓1', 1, ['卓1']]]) && !(await has(A.pg, '#vRoom .r-kt')), k0.map((x) => [x.h, x.nm, x.n, x.v]));
+      ok('L15k 1回戦は卓1 の点（41,100）・2回戦は 43,300・卓2 の点は見えない', k0.length === 2 && k0[0].t.includes('41,100') && !k0[0].t.includes('42,200') && k0[1].t.includes('43,300'), k0.map((x) => x.t.slice(0, 80)));
+      ok('L15k 表は1卓が箱の幅いっぱい（1回動かすと1卓）', k0.every((x) => x.w.every((d) => Math.abs(d) <= 1)), k0.map((x) => x.w));
+      ok('L15k 対局履歴の釦は出さない（同じ中身）・入れる釦なし', !(await has(A.pg, '#rRireki')) && !(await has(A.pg, '#rAdd')));
+      await A.pg.evaluate(() => { const sw = document.querySelector('.r-kt-sw[data-kai="1"]'), p = sw.querySelectorAll(':scope > .r-kt-pg'); sw.scrollLeft = p[1].offsetLeft - p[0].offsetLeft; sw.dispatchEvent(new Event('scroll')); }); await sleep(600);
+      const k1 = await kt();
+      ok('L15k 1回戦を左へ動かす＝横の名が卓2・卓2 の点（42,200）・2回戦はそのまま 43,300', k1.length === 2 && k1[0].nm === '卓2' && JSON.stringify(k1[0].v) === JSON.stringify(['卓2']) && k1[0].t.includes('42,200') && !k1[0].t.includes('41,100') && k1[1].nm === '卓1' && k1[1].t.includes('43,300'), k1.map((x) => [x.nm, x.v, x.t.slice(0, 80)]));
+      const onT = await A.pg.evaluate(() => { const b = document.querySelector('#rTaku [data-tk][aria-pressed="true"]'); return b ? b.dataset.tk : null; });
+      ok('L15k 回戦の表を動かしても上の卓の札（開いた卓＝卓1）は替えない', onT === T(1), onT);
+      ok('L15k 動かしても書かない', writes('L15k').length === 0, writes('L15k').length);
+      const hx = await A.pg.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth);
+      ok('L15k 頁は横に動かない（はみ出し0）', hx <= 1, hx);
+      await shot(A.pg, 'l15k_view');
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
     // L15p TBLPPL 定め v1：見るだけ・1回戦 M0-3・2回戦 M0-3 で1半荘の後に席を M0-2＋M4 に替えた（M4 は半荘まだ）＝1回戦の表は4列「—」なし／2回戦（今の回戦）の表は M4 を足して5列「—」1
     if (want('L15p')) try { NM = 'L15p';
@@ -898,6 +924,20 @@ async function run(br, port) {
       await toEntry(); await tap2(180, 300);
       ok('L19 0.7秒の内でも離れた所の押しは開く', !!(await A.pg.waitForSelector('#eOk', { timeout: 4000 }).catch(() => null)));
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
+    // L22 LGZENIN（lgzenin_sadame v1.1・司さん 12-14「リーグやのになんで全員の名前が下にでてきてないん？」）：リーグの卓の頁の下＝その日の全員・他の卓の人は日の額と家の卓の名だけ（± 無し）
+    if (want('L22')) try { NM = 'L22';
+      mkRoom('l22'); mkLeague('l22', { league_id: LID, rules: LR4 });
+      seed('l22', [day(S1), tb(T(1), S1, '卓1'), tb(T(2), S1, '卓2'), seats(T(1), M.slice(0, 4)), seats(T(2), M.slice(4, 8)), H(U(321), T(1), M.slice(0, 4), [40000, 30000, 20000, 10000]), H(U(322), T(2), M.slice(4, 8), [40000, 30000, 20000, 10000])]);
+      const A = await device('L22', 'u1', seedOf('u1', 'l22'));
+      await openL(A.pg, 'l22'); await A.pg.waitForSelector('#vRoom .r-mado .r-w');
+      const cs = await A.pg.$$eval('#vRoom .r-mado .r-w', (ws) => ws.map((w) => ({ n: (w.querySelector('.r-w-name') || {}).textContent, big: ((w.querySelector('.r-w-big') || {}).textContent || '').replace(/[^0-9,+\-−]/g, ''), o: w.classList.contains('r-w-other'), pm: w.querySelectorAll('.r-pm').length, k: w.querySelectorAll('.r-w-k').length, home: (w.querySelector('.r-w-home') || {}).textContent || null })));
+      const num = (s) => Number(String(s).replace(/,/g, '').replace('−', '-'));
+      const A4 = cs.filter((c) => !c.o), B4 = cs.filter((c) => c.o);
+      ok('L22 札は日の8人・卓1 の4人が先・卓2 の4人が後', cs.length === 8 && A4.map((c) => c.n).join() === NAMES.slice(0, 4).join() && B4.map((c) => c.n).join() === NAMES.slice(4, 8).join(), JSON.stringify(cs));
+      ok('L22 他の卓の人＝± の行も［−］［＋］も無い・家の卓「卓2」', B4.every((c) => c.pm === 0 && c.k === 0 && c.home === '卓2'), JSON.stringify(B4));
+      ok('L22 この卓の人は ± が残る', A4.every((c) => c.pm > 0), JSON.stringify(A4));
+      ok('L22 同じ点の卓2 の人の額＝卓1 の同じ席の人の額・全員の和0', B4.every((c, i) => c.big === A4[i].big && c.big !== '') && cs.reduce((a, c) => a + num(c.big), 0) === 0, JSON.stringify(cs.map((c) => c.big)));
+    } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
   } catch (e) { fail++; bad.push('止まった: ' + String(e.message || e).split('\n').slice(0, 6).join(' | ')); }
   for (const c of ctxs) await c.close().catch(() => {});
   return { pass, fail, bad, hold };
@@ -905,6 +945,8 @@ async function run(br, port) {
 
 const G = 'js/gamen-room.mjs';
 const MUT = [
+  { file: 'lib/room-state.mjs', from: '  dayT.forEach((t, i) => {', to: '  [].forEach((t, i) => {', name: 'LGZENIN 他の卓の窓の人を足さない（L22）', only: 'L22' },
+  { file: G, from: "if (w.other) { h += (w.other.label", to: "if (false) { h += (w.other.label", name: 'LGZENIN 他の卓の人にも ± を出す（L22）', only: 'L22' },
   { file: G, from: 'const ops = lwStopOps(p); p.lwNid', to: 'const ops = []; p.lwNid', name: 'STOPTAKU 人を0にした卓に印を送らない（L21）', only: 'L21' },
   { file: G, from: 'cn(t.seats || []) === cn(ms) && !st0) continue;', to: 'cn(t.seats || []) === cn(ms)) continue;', name: 'STOPTAKU やめた卓に同じ席を入れても送らない（印が残る・L21）', only: 'L21' },
   { file: G, from: 'const b = stopT(lt) ? [] : baseSeats(st, t.table_id, k).seats;', to: 'const b = baseSeats(st, t.table_id, k).seats;', name: 'STOPTAKU ［次の対局へ］の下書きにやめた卓の古い席（L21）', only: 'L21' },
@@ -951,10 +993,13 @@ const MUT = [
   { file: G, from: "if (outbox.length && offline() && H.words && H.words.offline) return say(H.words.offline);", to: '', name: 'NEXTOFF 止め1 並びが残る時の電波の字を外す（L12o ii）', only: 'L12o' },
   { file: G, from: "nextNote = '他の端末が先に次の対局へ進めました。", to: "nextNote = null && '", name: '先を越された字を出さない（L12）', only: 'L12' },
   { file: G, from: 'seatPeople: r.no === rs[rs.length - 1].no ? v.seatPeople : [] };', to: 'seatPeople: v.seatPeople };', name: 'TBLPPL 見るだけの過去の回戦にも今の席の人を足す（L15p）', only: 'L15p' },
-  { file: G, from: 'seatPeople: r.no === rs[rs.length - 1].no ? v.seatPeople : [] };', to: 'seatPeople: r === rs[rs.length - 1] ? v.seatPeople : [] };', name: 'TBLPPL 今の回戦の判定を === に戻す（見るだけで足さない・L15p）', only: 'L15p' },
-  { file: G, from: "if (rsV.length >= 2) h +=", to: 'if (false) h +=', name: '見るだけで回戦を縦に並べない（L15）', only: 'L15' },
+  { file: G, from: '    if (VIEW && LG && table) h += kaiTakuHtml(v);', to: '    if (false) h += kaiTakuHtml(v);', name: '見るだけで回戦を縦に並べない（L15）', only: 'L15' },
+  { file: G, from: 'if (nm && nm.textContent !== best.dataset.nm) nm.textContent = best.dataset.nm; ', to: '', name: 'TAKUSWIPE 動かしても横の卓の名が替わらない（L15k）', only: 'L15k' },
+  { file: 'css/gamen.css', from: '.r-kt-pg { flex: 0 0 100%;', to: '.r-kt-pg { flex: 0 0 60%;', name: 'TAKUSWIPE 表が1卓の幅でない（L15k）', only: 'L15k' },
+  { file: G, from: 'return r && r.liveIds.length && (', to: 'return r && (', name: 'KAISENTAKU 半荘の無い卓にも釦（L15k）', only: 'L15k' },
+  { file: G, from: "rirekiOk() && !(VIEW && LG) ?", to: 'rirekiOk() ?', name: 'KAISENTAKU 見るだけのリーグにも対局履歴の釦（L15k）', only: 'L15k' },
   { file: G, from: "return (p.many ? k + '回戦 ' : '') + m + '回目';", to: "return m + '回目';", name: '次の半荘の名に回戦を付けない（L9）', only: 'L9' },
-  { file: G, from: "(rirekiOk() ? '<button type=\"button\" class=\"btn-s\" id=\"rRireki\">対局履歴</button>' : '')", to: "''", name: 'RIREKI［対局履歴］釦を出さない（L9）', only: 'L9' },
+  { file: G, from: "(rirekiOk() && !(VIEW && LG) ? '<button type=\"button\" class=\"btn-s\" id=\"rRireki\">対局履歴</button>' : '')", to: "''", name: 'RIREKI［対局履歴］釦を出さない（L9）', only: 'L9' },
   { file: G, from: "if (!r || !r.liveIds.length) continue;", to: "if (!r || !r.liveIds.length || x !== d[0]) continue;", name: 'RIREKI 対局履歴に1つ目の卓だけ（L9）', only: 'L9' },
   { file: G, from: "bar({ back: rirekiBack ? '対局履歴' : '対局', onBack: toRoom,", to: "bar({ back: '対局', onBack: toRoom,", name: 'RIREKI 対局履歴から開いた直す頁の戻る釦を「対局」のまま（L9）', only: 'L9' },
   { file: G, from: "    hyouAll(el); // RIREKI 直し", to: '    // x', name: 'RIREKI 対局履歴を描いた時に表を合わせない（L9）', only: 'L9' },

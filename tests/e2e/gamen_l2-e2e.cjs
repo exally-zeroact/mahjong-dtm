@@ -330,7 +330,8 @@ async function run(br, port) {
       const v4 = (await vtxt(A.pg)) || '';
       ok('L4 L の卓の頁に［対局を中断］#rEnd・#rLgHint・［精算を見る］#rSeisan が無い（F1・F5）', !(await has(A.pg, '#rEnd')) && !(await has(A.pg, '#rLgHint')) && !(await has(A.pg, '#rSeisan')));
       ok('L4 「中断」「対局終了」「精算を見る」の字が0', !v4.includes('中断') && !v4.includes('対局終了') && !v4.includes('精算を見る'), v4.slice(0, 300));
-      ok('L4 頁の一番下の釦は［リーグを終了］', (await A.pg.evaluate(() => { const bs = [...document.querySelectorAll('#vRoom button')]; return bs.length ? bs[bs.length - 1].id : null; })) === 'rLgEnd' && (await txt(A.pg, '#rLgEnd')) === 'リーグを終了');
+      const pos4 = await A.pg.evaluate(() => { const xs = [...document.querySelectorAll('#vRoom button, #vRoom .r-mado')]; const i = xs.findIndex((x) => x.id === 'rLgEnd'), m = xs.findIndex((x) => x.classList.contains('r-mado')); return { prev: i > 0 ? xs[i - 1].id : null, i, m }; });
+      ok('L4 LGENDPOS［リーグを終了］は［次の対局へ］（無い時は点を入れる釦）のすぐ下・人ごとの札の上', (pos4.prev === 'rNext' || pos4.prev === 'rAdd') && pos4.m > pos4.i && (await txt(A.pg, '#rLgEnd')) === 'リーグを終了', JSON.stringify(pos4));
       await shot(A.pg, 'l4_end');
       await A.pg.click('#rLgEnd'); await A.pg.waitForSelector('#rLgEndAsk'); await sleep(300);
       ok('L4［リーグを終了］＝リーグを終える確かめ（卓を締める確かめでない）・何も送らない', !(await has(A.pg, '#rLgAsk')) && settles('L4').length === 0 && writes('L4').every((w) => !w.ops.some((o) => o.op === 'league_end' || o.op === 'settle_snap')));
@@ -368,7 +369,7 @@ async function run(br, port) {
 
     // D3 の期待値＝偽の倉庫の st を lib（league-rank.test で期待値を確かめた物）に通した数。画面はその名・pt の並びをそのまま出す
     const fmt = (p) => (p > 0 ? '+' : p < 0 ? '−' : '') + (Math.abs(p) / 10).toFixed(1);
-    const want3 = (rid) => { const st = clone(DB.get(rid).st); for (const t of st.tables) if (!t.rules) t.rules = LR4; const r = LRK.leagueRank(st, { rank_by: 'pt', complete: true }); return r.ok ? r.rows.map((x) => x.name + ' ' + fmt(x.pt10) + ' ' + x.n) : ['lib ' + r.err]; };
+    const want3 = (rid, all) => { const st = clone(DB.get(rid).st); for (const t of st.tables) if (!t.rules) t.rules = LR4; const r = LRK.leagueRank(st, { rank_by: 'pt', complete: true, all: !!all }); return r.ok ? r.rows.map((x) => x.name + ' ' + fmt(all ? x.pt10 : x.han10) + ' ' + x.n) : ['lib ' + r.err]; }; // 直し2（司さん「並べなおせや」）：［合計］は合計の並び // CHIPUCHIWAKE v1.3：［ポイント］（初め）＝han10・［合計］＝pt10・並びはどちらも lib（ポイント）
     const allRows = (pg) => pg.evaluate(() => [...document.querySelectorAll('#tAll tr[data-m]')].map((tr) => { const td = tr.querySelectorAll('td'); return td[0].textContent.replace(/^\d+/, '') + ' ' + td[1].textContent + ' ' + td[2].textContent; }));
     const d3Seed = (rid) => { mkRoom(rid); mkLeague(rid, { league_id: LID, rules: LR4 });
       seed(rid, [day(S1), tb(T(1), S1, '卓1'), tb(T(2), S1, '卓2'), seats(T(1), M.slice(0, 4)), seats(T(2), M.slice(4, 8)),
@@ -408,7 +409,7 @@ async function run(br, port) {
       ok('L7 題は「途中経過」', (await title(A.pg)) === '途中経過');
       const w1 = want3('l7'), g1 = await allRows(A.pg);
       ok('L7 全体の順位＝lib の並び・pt・半荘の数（8人）', JSON.stringify(g1) === JSON.stringify(w1) && g1.length === 8, { g1, w1 });
-      ok('L7 見出し（合計pt・3半荘）', ((await txt(A.pg, '#tAll .r-tc-h')) || '').includes('（合計pt・3半荘）'), await txt(A.pg, '#tAll .r-tc-h'));
+      ok('L7 見出し（ポイント・3半荘）・列＝順位 ポイント 半荘・［ポイント］が押された形', ((await txt(A.pg, '#tAll .r-tc-h')) || '').includes('（ポイント・3半荘）') && JSON.stringify(await A.pg.evaluate(() => [...document.querySelectorAll('#tAll th')].map((e) => e.textContent))) === JSON.stringify(['順位', 'ポイント', '半荘']) && (await A.pg.$eval('#tRkv [data-rkv="han"]', (e) => e.getAttribute('aria-pressed'))) === 'true', await txt(A.pg, '#tAll .r-tc-h'));
       const tk = await tcNames(A.pg);
       ok('L7 5w §4 どの卓も出る（卓1・卓2）・卓1 は［回戦 ▾］初めは今の回戦（2）・回戦1つの卓2 は ▾ なし', JSON.stringify(tk) === JSON.stringify(['卓1', '卓2']) && (await A.pg.$eval('[data-tkai="' + T(1) + '"]', (e) => e.value)) === '2' && !(await has(A.pg, '[data-tkai="' + T(2) + '"]')), tk);
       const t1 = await A.pg.evaluate(() => { const tb = document.querySelectorAll('#tTables table')[0]; return tb ? [...tb.querySelectorAll('th')].map((e) => e.textContent) : null; });
@@ -423,6 +424,37 @@ async function run(br, port) {
       const w2 = want3('l7');
       const ms = await waitFor(async () => JSON.stringify(await allRows(A.pg)) === JSON.stringify(w2), 3000, 50);
       ok('L7 他の端末の書き（合図）で途中経過が変わる・1秒未満', ms >= 0 && Date.now() - t0 < 1000 + 200 && JSON.stringify(w2) !== JSON.stringify(w1), { ms, w2 });
+    } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
+
+    // L7U CHIPUCHIWAKE v1.2（12-14 司さん「順位はポイントだけで」）：合計の並びとポイントの並びが違う日＝画面の全体の順位はポイントの並び・3つの数は lib の期待値
+    if (want('L7U')) try { NM = 'L7U';
+      d3Seed('l7u');
+      seed('l7u', [{ op: 'extra_add', table_id: T(2), member_id: M[7], kind: 'chip', add: 20 }, { op: 'extra_add', table_id: T(2), member_id: M[4], kind: 'chip', add: -20 }]); // 卓2 の最下位に +20枚（1枚 2pt＝+40pt）・1位に −20枚
+      const A = await device('L7U', 'u2', seedOf('u2', 'l7u'));
+      await openL(A.pg, 'l7u'); await A.pg.waitForSelector('#rTochu');
+      await A.pg.click('#rTochu'); await A.pg.waitForSelector('#tAll');
+      const st = clone(DB.get('l7u').st); for (const t of st.tables) if (!t.rules) t.rules = LR4;
+      const r = LRK.leagueRank(st, { rank_by: 'pt', complete: true });
+      const byPt = r.ok ? r.rows.slice().filter((x) => x.n > 0).sort((a, b) => b.pt10 - a.pt10).map((x) => x.member_id) : null, byHan = r.ok ? r.rows.filter((x) => x.n > 0).map((x) => x.member_id) : null;
+      ok('L7U 種の形＝合計の並びとポイントの並びが違う（試験の前提）', r.ok && JSON.stringify(byPt) !== JSON.stringify(byHan) && r.rows.find((x) => x.member_id === M[7]).extra10 === 400, { byPt, byHan });
+      const ids = () => A.pg.evaluate(() => [...document.querySelectorAll('#tAll tr[data-m]')].map((tr) => tr.dataset.m));
+      const g = await allRows(A.pg), w = want3('l7u'), gm = await ids();
+      ok('L7U 初めは［ポイント］＝ポイントの並び（合計の並びでない）・数はポイント＝lib', JSON.stringify(g) === JSON.stringify(w) && JSON.stringify(gm) === JSON.stringify(byHan), { g, w, gm, byHan });
+      // CHIPUCHIWAKE 直し2（12-14 コンサル）：卓ごと＝［ポイント］は回戦の pt・［合計］は卓まるごと lib tableRank の pt10（チップ込み）・見出しは今見せている数の名
+      const tcAll = () => A.pg.evaluate(() => [...document.querySelectorAll('#tTables .r-tc-t')].map((t) => { const tb = t.nextElementSibling.querySelector('table'); return { hd: t.querySelector('[data-tk]').dataset.tk, th: [...tb.querySelectorAll('th')].map((e) => e.textContent), sel: !!t.querySelector('select'), rows: [...tb.querySelectorAll('tr[data-m]')].map((tr) => tr.dataset.m + ' ' + tr.querySelectorAll('td')[1].textContent) }; }));
+      const h1 = await txt(A.pg, '#tAll .r-tc-h'), tg1 = await tcAll();
+      ok('L7U 直し2［ポイント］＝見出し（ポイント・3半荘）・卓ごとの列の頭 pt', (h1 || '').includes('（ポイント・3半荘）') && tg1.length === 2 && tg1.every((x) => JSON.stringify(x.th) === JSON.stringify(['順位', 'pt'])), { h1, tg1 });
+      await shot(A.pg, 'l7u_tochu_pt');
+      await A.pg.click('#tRkv [data-rkv="all"]'); await sleep(100);
+      const g2 = await allRows(A.pg), w2 = want3('l7u', true), gm2 = await ids(), th2 = await A.pg.evaluate(() => [...document.querySelectorAll('#tAll th')].map((e) => e.textContent));
+      ok('L7U［合計］＝合計で並べ直す（並びがポイントと違う＝byPt）・数は lib・列の頭「合計」・［合計］が押された形', JSON.stringify(g2) === JSON.stringify(w2) && JSON.stringify(g2) !== JSON.stringify(g) && JSON.stringify(gm2) === JSON.stringify(byPt) && JSON.stringify(gm2) !== JSON.stringify(gm) && JSON.stringify(th2) === JSON.stringify(['順位', '合計', '半荘']) && (await A.pg.$eval('#tRkv [data-rkv="all"]', (e) => e.getAttribute('aria-pressed'))) === 'true', { g2, w2, gm2, th2 });
+      const h2 = await txt(A.pg, '#tAll .r-tc-h'), tg2 = await tcAll();
+      const tw2 = tg2.map((x) => { const q = LRK.tableRank(st, x.hd, { all: true }); return q.ok ? q.rows.map((y) => y.member_id + ' ' + fmt(y.pt10)) : ['lib ' + q.err]; });
+      ok('L7U 直し2［合計］＝見出し（合計・3半荘）・卓ごとの列の頭「合計」・数は lib tableRank の pt10・卓2 はポイントと違う（チップ込み）', (h2 || '').includes('（合計・3半荘）') && tg2.length === 2 && tg2.every((x, i) => JSON.stringify(x.th) === JSON.stringify(['順位', '合計']) && !x.sel && JSON.stringify(x.rows) === JSON.stringify(tw2[i])) && JSON.stringify(tg2.map((x) => x.rows)) !== JSON.stringify(tg1.map((x) => x.rows)), { h2, tg2, tw2 });
+      await shot(A.pg, 'l7u_tochu_all');
+      await A.pg.click('#tRkv [data-rkv="han"]'); await sleep(100);
+      ok('L7U［ポイント］に戻す＝初めと同じ', JSON.stringify(await allRows(A.pg)) === JSON.stringify(g), await allRows(A.pg));
+      ok('L7U 直し2［ポイント］に戻す＝見出しと卓ごとも初めと同じ', (await txt(A.pg, '#tAll .r-tc-h')) === h1 && JSON.stringify(await tcAll()) === JSON.stringify(tg1), await txt(A.pg, '#tAll .r-tc-h'));
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
 
     // L8 D3 読めない時（fail-closed）：数を1つも出さず「全部読めていません」＋［もう一度］→ since を付けずに読んで戻る
@@ -938,6 +970,23 @@ async function run(br, port) {
       ok('L22 この卓の人は ± が残る', A4.every((c) => c.pm > 0), JSON.stringify(A4));
       ok('L22 同じ点の卓2 の人の額＝卓1 の同じ席の人の額・全員の和0', B4.every((c, i) => c.big === A4[i].big && c.big !== '') && cs.reduce((a, c) => a + num(c.big), 0) === 0, JSON.stringify(cs.map((c) => c.big)));
     } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
+
+    // L22U CHIPUCHIWAKE v1.1（12-14 司さん「合計の下にポイントだけ・祝儀などだけ」）：札の合計の下に「ポイント」「祝儀など」の2行・ポイント＋祝儀など＝合計・他の卓の人の札にも
+    if (want('L22U')) try { NM = 'L22U';
+      mkRoom('l22u'); mkLeague('l22u', { league_id: LID, rules: LR4 });
+      seed('l22u', [day(S1), tb(T(1), S1, '卓1'), tb(T(2), S1, '卓2'), seats(T(1), M.slice(0, 4)), seats(T(2), M.slice(4, 8)), H(U(331), T(1), M.slice(0, 4), [40000, 30000, 20000, 10000]), H(U(332), T(2), M.slice(4, 8), [40000, 30000, 20000, 10000]),
+        { op: 'extra_add', table_id: T(1), member_id: M[0], kind: 'chip', add: 3 }, { op: 'extra_add', table_id: T(1), member_id: M[1], kind: 'chip', add: -3 }]);
+      const A = await device('L22U', 'u1', seedOf('u1', 'l22u'));
+      await openL(A.pg, 'l22u'); await A.pg.waitForSelector('#vRoom .r-mado .r-w');
+      const num = (s) => { const t = String(s || '').replace(/[−–]/g, '-').replace(/[^\d\-]/g, ''); return t === '' || t === '-' ? null : Number(t); };
+      const cs = await A.pg.$$eval('#vRoom .r-mado .r-w', (ws) => ws.map((w) => { const q = (s) => (w.querySelector(s) || {}).textContent || ''; return { n: q('.r-w-name'), big: q('.r-w-big'), hl: q('.r-w-han .r-w-sl'), han: q('.r-w-han .r-w-sv'), el: q('.r-w-ex .r-w-sl'), ex: q('.r-w-ex .r-w-sv'), o: w.classList.contains('r-w-other') }; }));
+      const V = cs.map((c) => ({ ...c, B: num(c.big), H: num(c.han), X: num(c.ex) }));
+      ok('L22U 8人の札すべてに「ポイント」「祝儀など」の2行（他の卓の人も）', V.length === 8 && V.every((c) => c.hl === 'ポイント' && c.el === '祝儀など' && c.H !== null && c.X !== null) && V.filter((c) => c.o).length === 4, JSON.stringify(cs));
+      ok('L22U どの札も ポイント＋祝儀など＝合計・ポイントの和0', V.every((c) => c.H + c.X === c.B) && V.reduce((a, c) => a + c.H, 0) === 0, JSON.stringify(V.map((c) => [c.n, c.B, c.H, c.X])));
+      // 1枚＝2pt（chip_pt10 20）・rate 50＝1枚 100 点：山田 +3枚＝+300・2人目 −3枚＝−300・他は 0／同じ点の卓2 の同じ席の人とポイントが同じ
+      ok('L22U 祝儀など＝チップの額（+300・−300・他 0）・ポイントは同じ点の卓2 の人と同じ', V[0].X === 300 && V[1].X === -300 && V.slice(2).every((c) => c.X === 0) && [0, 1, 2, 3].every((i) => V[i].H === V[4 + i].H), JSON.stringify(V.map((c) => [c.n, c.B, c.H, c.X])));
+      await shot(A.pg, 'l22u_uchiwake');
+    } catch (e) { fail++; bad.push('止まった ' + NM + ': ' + String(e.message || e).split(String.fromCharCode(10)).slice(0, 3).join(' | ')); }
   } catch (e) { fail++; bad.push('止まった: ' + String(e.message || e).split('\n').slice(0, 6).join(' | ')); }
   for (const c of ctxs) await c.close().catch(() => {});
   return { pass, fail, bad, hold };
@@ -945,6 +994,8 @@ async function run(br, port) {
 
 const G = 'js/gamen-room.mjs';
 const MUT = [
+  { file: G, from: "const exBig = addS(w.big, -w.hanBig), sub =", to: "const exBig = addS(w.big, 0), sub =", name: 'CHIPUCHIWAKE 祝儀などを合計から引かない（L22U）', only: 'L22U' },
+  { file: G, from: "h += sub('r-w-han', 'ポイント', w.hanBig) + sub('r-w-ex', '祝儀など', exBig);", to: "h += sub('r-w-ex', '祝儀など', exBig);", name: 'CHIPUCHIWAKE ポイントの行が無い（L22U）', only: 'L22U' },
   { file: 'lib/room-state.mjs', from: '  dayT.forEach((t, i) => {', to: '  [].forEach((t, i) => {', name: 'LGZENIN 他の卓の窓の人を足さない（L22）', only: 'L22' },
   { file: G, from: "if (w.other) { h += (w.other.label", to: "if (false) { h += (w.other.label", name: 'LGZENIN 他の卓の人にも ± を出す（L22）', only: 'L22' },
   { file: G, from: 'const ops = lwStopOps(p); p.lwNid', to: 'const ops = []; p.lwNid', name: 'STOPTAKU 人を0にした卓に印を送らない（L21）', only: 'L21' },
@@ -965,7 +1016,15 @@ const MUT = [
   { file: G, from: "(!p.only && nonL(tOf(p.tid)) ?", to: '(!p.only ?', name: 'L にも「この半荘だけ」（L2）', only: 'L2' },
   { file: G, from: "['room', 'seisan', 'rules', 'tochu', 'rireki'].includes(page)) render(); }", to: "['room', 'seisan', 'rules', 'rireki'].includes(page)) render(); }", name: '途中経過を読み直しで描き直さない（L7）', only: 'L7' },
   { file: G, from: "for (const x of r.rows) {", to: 'for (const x of r.rows.slice().reverse()) {', name: '全体の順位を逆に並べる（L7）', only: 'L7' },
-  { file: G, from: "const r = leagueRank(st, { rank_by: rb, complete: lgDone });", to: 'const r = leagueRank(st, { rank_by: rb, complete: true });', name: '読めなくても数を出す（L8）', only: 'L8' },
+  { file: 'lib/league-rank.mjs', from: "if (rank_by === 'pt') return (a, b) => b.han10 - a.han10;", to: "if (rank_by === 'pt') return (a, b) => b.pt10 - a.pt10;", name: 'CHIPUCHIWAKE 順位を合計で並べる（L7U）', only: 'L7U' },
+  { file: G, from: "fmtPt(rkAll ? x.pt10 : x.han10) + '</td>'", to: "fmtPt(x.pt10) + '</td>'", name: 'CHIPUCHIWAKE［ポイント］でも合計を出す（L7U）', only: 'L7U' },
+  { file: G, from: "const v = b.dataset.rkv === 'all'; if (v === rkAll) return; rkAll = v; render();", to: "const v = b.dataset.rkv === 'all'; if (v === rkAll) return; rkAll = v;", name: 'CHIPUCHIWAKE［合計］を押しても描き直さない（L7U）', only: 'L7U' },
+  { file: G, from: "const rbH = rkAll && rb !== 'avg_rank'", to: "const rbH = false && rb !== 'avg_rank'", name: 'CHIPUCHIWAKE 直し2［合計］でも見出しはポイント（L7U）', only: 'L7U' },
+  { file: G, from: 'const r = leagueRank(st, { rank_by: rb, complete: lgDone, all: rkAll });', to: 'const r = leagueRank(st, { rank_by: rb, complete: lgDone });', name: 'CHIPUCHIWAKE 直し2［合計］でも全体をポイントで並べる（L7U）', only: 'L7U' },
+  { file: G, from: 'const tr = rkAll ? tableRank(st, hd, { all: true }) :', to: 'const tr = rkAll ? tableRank(st, hd) :', name: 'CHIPUCHIWAKE 直し2［合計］でも卓ごとをポイントで並べる（L7U）', only: 'L7U' },
+  { file: G, from: 'const tr = rkAll ? tableRank(st, hd, { all: true }) :', to: 'const tr = false ? tableRank(st, hd, { all: true }) :', name: 'CHIPUCHIWAKE 直し2［合計］でも卓ごとは回戦の pt（L7U）', only: 'L7U' },
+  { file: G, from: "<th>' + (rkAll ? '合計' : 'pt') + '</th></tr>'", to: "<th>pt</th></tr>'", name: 'CHIPUCHIWAKE 直し2 卓ごとの列の頭を替えない（L7U）', only: 'L7U' },
+  { file: G, from: "const r = leagueRank(st, { rank_by: rb, complete: lgDone, all: rkAll });", to: 'const r = leagueRank(st, { rank_by: rb, complete: true, all: rkAll });', name: '読めなくても数を出す（L8）', only: 'L8' },
   { file: G, from: "|| ln !== loadNote || ld !== lgDone) rerender();", to: '|| ln !== loadNote) rerender();', name: '読めなかった時に途中経過を描き直さない（L8）', only: 'L8' },
   { file: G, from: "readLeague(rid, LG, lgDone ? sn : null)", to: 'readLeague(rid, LG, sn)', name: '読めていない間も since を付ける（L8）', only: 'L8' },
   { file: G, from: "lgEndSid(sid) && !st.settles.some((x) => x.session_id === sid) && dayHeads(sid).length > 1;", to: 'lgEndSid(sid) && !st.settles.some((x) => x.session_id === sid);', name: '卓が1つの日も［卓を消す］（L10）', only: 'L10' },
@@ -1006,7 +1065,8 @@ const MUT = [
   { file: G, from: "page = rirekiBack && page === 'edit' ? 'rireki' : 'room';", to: "page = 'room';", name: 'RIREKI 直した後に対局履歴へ戻らない（L9）', only: 'L9' },
   { file: G, from: '    // LGFIX v3 F1：リーグの日に［対局を中断］は出さない（中断は作らない・司さん 12-06）', to: "    if (table && lgEndSid(sid) && isL()) h += '<button class=\"btn btn-main\" id=\"rEnd\">対局を中断</button>';", name: 'F1 リーグの日の L に［対局を中断］を戻す（L4・L5）', only: 'L4,L5' },
   { file: G, from: "(endN || lgEndSid(sid) ? '' :", to: "(endN ? '' :", name: 'F5 リーグの日に［精算を見る］を出す（L4・L6）', only: 'L4,L6' },
-  { file: G, from: "if (LG && isL() && !shut() && !lgGone()) h += lgEndHtml('r');", to: "if (LG && isL() && !shut() && !lgGone()) h += lgEndHtml('r') + '<button class=\"btn btn-line\" id=\"rZ\">x</button>';", name: 'F1 頁の下に［リーグを終了］の後の釦（L4）', only: 'L4' },
+  { file: G, from: "if (LG && isL() && !shut() && !lgGone()) h += lgEndHtml('r');", to: "if (LG && isL() && !shut() && !lgGone()) h += '<button class=\"btn btn-line\" id=\"rZ\">x</button>' + lgEndHtml('r');", name: 'LGENDPOS［次の対局へ］と［リーグを終了］の間に別の釦（L4）', only: 'L4' },
+  { file: G, from: '    h += nextBtnHtml(v);', to: "    h += nextBtnHtml(v) + '<div class=\"r-mado\"></div>';", name: 'LGENDPOS 人ごとの札が［リーグを終了］より上（L4）', only: 'L4' },
   { file: 'js/gamen-league.mjs', from: 'if (x.played && x.played.get(l.league_id) === true) h +=', to: 'if (false) h +=', name: 'F2 点が入ったリーグにも［途中経過］［再開］を出さない（L16）', only: 'L16' },
   { file: 'js/gamen-league.mjs', from: '&amp;view=1&amp;from=list">途中経過</a>', to: '">途中経過</a>', name: 'F2［途中経過］が見るだけでない（日を開く）（L16）', only: 'L16' },
   { file: 'js/gamen-league.mjs', from: 'if (r && r.ok === true && r.st) m.set(l.league_id, leaguePlayed(r.st));', to: 'm.set(l.league_id, !(r && r.ok === true && r.st) || leaguePlayed(r.st));', name: 'F2 読めないリーグに［途中経過］（L17）', only: 'L17' },

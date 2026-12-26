@@ -580,6 +580,15 @@ const R4big = () => RL.rulesOk({ ...RL.defaultRules(4), rate: CFG.big8 ? 100 : 1
 const R3big = () => RL.rulesOk({ ...RL.defaultRules(3), rate: CFG.big8 ? 100 : 1000, chip_pt10: 20 }).rules;
 function room4(rid, names, o) { mkRoom(rid, { names, rules: R4big(), name: o && o.roomName || LONGROOM }); seed(rid, roomOps(4, names, o)); }
 function room3(rid, names, o) { mkRoom(rid, { names, rules: R3big(), name: o && o.roomName || LONGROOM }); seed(rid, roomOps(3, names, o)); }
+// HOMEHIST-A：戦績から開いた対局の札（いちばん長い形）＝6人・長い名・大きい点・レート1000→なし（［レートありの回…］の行）・祝儀の枚が合わない（赤い字）・一部の回だけ（注の字）
+const MINE_HS = [300, 301, 302, 303, 350].map(U);
+function roomMine(rid) {
+  const r0 = RL.rulesOk({ ...R4big(), shugi_pt10: 50 }).rules, r2 = RL.rulesOk({ ...r0, rate: null }).rules, t1 = U(100), t2 = U(150);
+  mkRoom(rid, { names: LONG, rules: r0, name: LONGROOM });
+  const ex = (tid, i, kind, value) => ({ op: 'extra_set', table_id: tid, member_id: 'm' + i, kind, value, base_version: 0 });
+  seed(rid, [...roomOps(4, LONG, { hanchans: 6, pool: 6 }), ex(t1, 1, 'shugi', 120), ex(t1, 2, 'shugi', -119), ex(t1, 3, 'chip', 99), ex(t1, 4, 'chip', -99),
+    { op: 'table_rules', table_id: t1, new_table_id: t2, rules: r2 }, ...[0, 1].map((h) => ({ op: 'hanchan_start', hanchan_id: U(350 + h), table_id: t2, seats: ['m1', 'm2', 'm3', 'm4'], cells: cellsOf(4, h) })), ex(t2, 1, 'shugi', 30), ex(t2, 2, 'shugi', -30)]);
+}
 function leagueRoom(rid, n, names = LONG) {
   const rules = n === 4 ? R4big() : R3big();
   mkRoom(rid, { names, rules, name: LONGROOM });
@@ -650,6 +659,7 @@ const STATES = [
   { page: 'room', state: 'near-off-error', db: () => { CFG.near = false; room4('rnf', LONG, { hanchans: 2 }); }, geo: { perm: 'granted' }, ls: () => lsRooms('rnf'), url: T('?room=rnf'), ready: '#rNearOn', act: async (pg) => { await pg.click('#rNearOn'); await pg.waitForSelector('#rNearMsg'); } }, // NEARBY：出ていない行＋出せない字（2行）
   { page: 'room', state: 'empty-short', db: () => { mkRoom('re', { names: SHORT.slice(0, 4), rules: R4big(), name: '卓' }); }, ls: () => lsRooms('re'), url: T('?room=re'), ready: roomReady },
   { page: 'room', state: '4p-view', db: () => { room4('r4v', LONG, { tables: 2, hanchans: 8 }); }, ls: () => lsRooms('r4v'), url: T('?room=r4v&view=1'), ready: roomReady, sweep: true }, // AU4：見るだけで開いた対局（戦績の履歴・途中経過から）
+  { page: 'room', state: '4p-mine', db: () => { CFG.big = true; roomMine('r4m'); }, ls: () => lsRooms('r4m'), url: T('?room=r4m&view=1&sid=' + U(1) + '&tid=' + U(100) + '&from=hist&sk=x&hs=' + encodeURIComponent(MINE_HS.join(','))), ready: '#vRoom .r-mado .r-w-split', sweep: true }, // HOMEHIST-A：戦績から開いた対局の札
   // リーグ
   { page: 'league', state: 'list', db: () => { leagueRoom('lg4', 4); leagueRoom('lg3', 3); }, ls: () => lsRooms('lg4', 'lg3'), url: 'league.html', ready: '#vList:not([hidden]) [data-lg], #vList:not([hidden]) .lg-row', sweep: true },
   { page: 'league', state: 'room-only', db: () => { leagueRoom('lg4', 4); }, ls: () => lsRooms('lg4'), url: 'league.html?room=lg4', ready: '#vList:not([hidden]) [data-lg], #vList:not([hidden]) .lg-row' },
@@ -667,6 +677,7 @@ const STATES = [
   { page: 'senseki', state: 'person-10ji', db: () => { CFG.fx10 = true; }, ls: named, url: 'senseki.html', ready: '[data-person]', act: async (pg) => { await pg.locator('tr[data-person]').filter({ hasText: '山田太郎左衛門之助丸' }).first().click(); await pg.waitForSelector('.s-grp, #sPerson, [data-pl]'); await sleep(300); }, sweep: false }, // NAMEALL5（12-12 コンサル：人の頁 280 の題が右に空きがあるのに…）＝10字の名前の人の頁（一番上の行は りゅうのすけ で真ん中に入る）
   { page: 'senseki', state: 'main-big', db: () => { CFG.fxBig = true; }, ls: named, url: 'senseki.html', ready: '#sRank', sweep: false }, // NAMEALL6：長い桁
   { page: 'senseki', state: 'person-big', db: () => { CFG.fxBig = true; }, ls: named, url: 'senseki.html', ready: '[data-person]', act: async (pg) => { await pg.click('[data-person]'); await pg.waitForSelector('.s-grp, #sPerson, [data-pl]'); await sleep(300); }, sweep: true }, // NAMEALL6：人の頁の数の箱（合計・平均順位・半荘）を長い桁で
+  { page: 'senseki', state: 'rireki-big', db: () => { CFG.fxBig = true; }, ls: named, url: 'senseki.html?rireki=1&m=all', ready: '#sRk', sweep: true }, // HOMEHIST-B：対局履歴（長い名・長い桁）
   { page: 'senseki', state: 'main-big7', db: () => { CFG.fxBig7 = true; }, ls: named, url: 'senseki.html', ready: '#sRank', sweep: true }, // BIG7：戦績の合計 pt 7桁
   { page: 'senseki', state: 'person-big7', db: () => { CFG.fxBig7 = true; }, ls: named, url: 'senseki.html', ready: '[data-person]', act: async (pg) => { await pg.click('[data-person]'); await pg.waitForSelector('.s-grp, #sPerson, [data-pl]'); await sleep(300); }, sweep: true }, // BIG7：人の頁（合計・レート別・相手・履歴）
   { page: 'senseki', state: 'main-big8', db: () => { CFG.fxBig8 = true; }, ls: named, url: 'senseki.html', ready: '#sRank', sweep: true }, // BIG8

@@ -32,6 +32,7 @@
  * L でない入の1回目（§3 止め1）：リーグの日で L でない人は、半荘0本の卓でも table_seats を送らない（席は hanchan_start の seats だけ）。
  */
 import { snapContentOk, emptyState, applyOps, tableView, chainView, tableChain, leagueDayWindows, colOrder, needOf, WHO, sessionSeisan, sessionBreakdown, leagueSeisan, leagueBreakdown, tenChanged, tableRate, rateModeOf, checkEntry, pickSession, sessionSig, migrateState, readArgs, sessionOfRef, roomGate, gateText, orderIdx, canon, tobiUsed, bustedSeats, yakiUsed, yakiR, yakiV, OPS_MAX, CELL_MAX, LOST_MAX, sameKey } from '../lib/room-state.mjs';
+import { histBack } from './appbar.mjs'; // HOMEHIST-B §3
 import { heldInfo, outboxStep, retryDelay, holdHead, dropHead, canSend, heldClosed, aizuSendV, aizuReadV, AIZU_GAP_MS, unholdBusy, heldAny, stripOldHuman } from '../lib/outbox.mjs';
 import { fromMarks, marksFromOrder, sameTie, tapMark, labels } from '../lib/kamicha.mjs';
 import { poolMap, seatBusy } from '../lib/read-pool.mjs'; // 4l：倉庫の読みの席（人ごとに同時4本）を踏まない並べ読み
@@ -198,7 +199,7 @@ export function closeErrText(r) {
   return errText(r || {});
 }
 const SETTLED_T = 'この日は終わっています。卓は消せません'; // L §1 A25：締めたリーグの日の卓（err settled・l_sadame v1.3）
-export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, relogin, note, closedObi, reopen, league, view, fromList, sid: vSid, tid: vTid, fromHist, sk, hs, toLeague, nearCtl }) {
+export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, relogin, note, closedObi, reopen, league, view, fromList, sid: vSid, tid: vTid, fromHist, sk, hs, rk, m, toLeague, nearCtl }) {
   leaveRoom();
   const uid = me.id, rid = room.room_id;
   // D2：リーグの対局は写し・並びを部屋と別の鍵に置く（部屋の写しとリーグの日を混ぜない）
@@ -216,7 +217,7 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
   const MINE = VIEW && fromHist === true && typeof hs === 'string' && hs ? new Set(hs.split(',').filter(Boolean)) : null; // HISTMINE（司さん 12-14「つかさから入った対局の履歴ならおれの対局だけを見せるようにしろ」）：戦績の行で数えたその人の半荘だけ出す（座っていない回戦・卓は出さない）
   const kaiPick = new Map(); // KAISENTAKU：見るだけのリーグの日＝回戦ごとに選んだ卓（kai→table_id・この頁の中だけ）
   const FROM_HIST = VIEW && fromHist === true; // HISTVIEW §5：戦績の［対局の履歴］から＝‹ は戦績のその人の頁
-  const toHist = () => { location.href = '/senseki.html' + (typeof sk === 'string' && sk ? '?sk=' + encodeURIComponent(sk) : ''); };
+  const HB = histBack({ sk, rk, m }), toHist = () => { location.href = HB.url; }; // HOMEHIST-B：［対局履歴］から＝同じ月の履歴へ
   const KEYR = LG ? 'mj-league:' + uid + ':' + LG : KEY(uid, rid);
   const OUTR = LG ? 'mj-league-out:' + uid + ':' + LG : OUT(uid, rid);
   const keep = (k, v) => { if (!VIEW) save(k, v); }; // 5v S2：見るだけは並び（OUTR）・写し（KEYR）を端末に保存しない（読んだ物はこの頁の中だけ）
@@ -298,7 +299,7 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
   const toRoom = () => { if (picking && picking.reK === 'new' && picking.tid) kumiDraft.set(picking.tid, picking.seats.slice()); else if (picking && !picking.only && !picking.nx && picking.tid && tOf(picking.tid) && !lgDay(tOf(picking.tid)) && picking.seats.length) seatDraft.set(picking.tid, { seats: picking.seats.slice(), han: chainHan(picking.tid) }); if (entry && !entry.hanchan_id && entry.picked && tOf(entry.tid) && !lgDay(tOf(entry.tid))) seatDraft.set(entry.tid, { seats: entry.seats.slice(), han: chainHan(entry.tid) }); tKai = null; takuDel = null; endAsk = false; lgAsk = false; lgOk = false; page = rirekiBack && page === 'edit' ? 'rireki' : 'room'; rirekiBack = false; entry = null; picking = null; viewSnap = false; confirming = false; closeErr = null; pmErr = null; fixing = null; ruleCtl = null; ruleMsg = null; ruleMem = null; ruleMemSeq++; ruleMemo = false; hist = null; histSeq++; histMsg = null; histWait = null; render(); };
 
   if (!room.rules) {
-    bar(FROM_HIST ? { back: '戦績', onBack: toHist, title: '対局' } : { back: 'ホーム', title: '対局' });
+    bar(FROM_HIST ? { back: HB.back, onBack: toHist, title: '対局' } : { back: 'ホーム', title: '対局' });
     el.innerHTML = '<p class="setsumei">この部屋のルールはまだこの端末に届いていません。</p>' +
       (showShare && !VIEW ? '<button class="btn" id="rShare">部屋名と URL</button>' : '');
     if (showShare && !VIEW) el.querySelector('#rShare').onclick = showShare;
@@ -1331,7 +1332,7 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     const lgName = LG && lgInfo && lgInfo.league && typeof lgInfo.league.name === 'string' && lgInfo.league.name ? lgInfo.league.name : ROOM_DEFAULT; // 名が無い・まだ読めていない時＝do the math（11-27 司さん）
     const tHead = table ? st.tables.find((x) => x.table_id === tableChain(st, table.table_id)[0]) || table : null;
     const tDate = table ? (st.sessions.find((x) => x.session_id === table.session_id) || {}).date : null;
-    bar({ back: FROM_LIST ? lgName : VIEW ? '戦績' : LG ? lgName : 'ホーム', onBack: FROM_LIST ? toList : FROM_HIST ? toHist : VIEW ? () => { location.href = '/senseki.html'; } : LG ? () => { location.href = '/league.html?room=' + encodeURIComponent(rid); } : undefined,
+    bar({ back: FROM_LIST ? lgName : FROM_HIST ? HB.back : VIEW ? '戦績' : LG ? lgName : 'ホーム', onBack: FROM_LIST ? toList : FROM_HIST ? toHist : VIEW ? () => { location.href = '/senseki.html'; } : LG ? () => { location.href = '/league.html?room=' + encodeURIComponent(rid); } : undefined,
       title: LG && tHead ? md(tDate) + ' ' + (tHead.label || '卓') : '対局', right: 'ルール', onRight: () => { page = 'rules'; render(); }, ten });
     // 卓がまだ無い（shared で開催を倉庫で決める前）＝部屋のルールで空の表だけ出す（最初の点で startShared）
     const noteHtml = note ? '<p class="r-check bad" id="rCloseNote">' + esc(note) + '</p>' : '';
@@ -1358,7 +1359,8 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     if (!LG && table && !lgDay(table) && !shut() && canRule() && v.rows.some((r) => !r.voided)) h += '<button class="btn btn-line" id="rLwSwapN"' + (closingOn() ? ' disabled' : '') + '>人を替える</button>'; // LGSWAP 2本目（ふつうの部屋）：点が入った後も卓の人を1枚で替える（3人⇔4人も・同じ鎖・点はそのまま）
     h += staleHtml(); // 窓の上（2d §3 読めない時）
     // B1：席だけの卓（行がまだ無い）も窓と ± を出す＝並べは seatWin（画面だけ）。✓ と［精算を見る］は今まで通り windows が在る時だけ
-    if (!MINE && (v.windows.length || v.seatPeople.length)) h += renderWindows(v); // HISTMINE 直し2（12-14 本物の絵）：戦績の行から来た時は表の下の ± の札・✓合計0・［精算を見る］を出さない（札は卓の全部＝座っていない回戦の人も出る）
+    if (!MINE && (v.windows.length || v.seatPeople.length)) h += renderWindows(v);
+    if (MINE && v.windows.length) h += mineMadoHtml(v); // HOMEHIST-A（12-26 司さん「使った対局やなくて消すなやそこに合計点がでるような作りやろが」）：戦績・対局履歴から開いた対局にも札をいつも出す（12-14 の「札を出さない」は取り消し・✓合計0 と［精算を見る］は出さないまま）
     // 12-04 司さん「清算ボタンも結果画面に移して」：［対局終了］（リーグは［リーグを終了］）が出る人には［精算を見る］を出さない＝精算は終えた後の結果の画面で見る。
     // 終える釦が出ない人（リーグの L でない人・締めた部屋・見るだけ）は精算を見る道が他に無い＝今まで通り［精算を見る］を出す
     const sid = table && table.session_id;
@@ -1470,6 +1472,32 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
     const people = v.people.filter((p) => inR.has(p.member_id)).concat([...inR].filter((m) => !v.people.some((p) => p.member_id === m)).map((m) => ({ member_id: m, name: nameOf(m) })));
     const total10 = Object.fromEntries(people.map((p) => [p.member_id, rows.reduce((a, x) => (x.ok && !x.voided && x.by[p.member_id] && x.by[p.member_id].pt10 !== null ? a + x.by[p.member_id].pt10 : a), 0)]));
     return { ...v, rows, people, total10, seatPeople: [] };
+  }
+  /* HOMEHIST-A（homehist_a_sadame v7 §4）：開いた対局（MINE）の札。人＝出ている回の人だけ・額（big・hanBig）は chainView のまま＝新しく計算しない。
+   *   枚数と used は chainView では最後の部（ルール変更の後）の分だけ＝ここは部の和・どれかの部で使っていれば行を出す。
+   *   split＝レートの在る部と無い部が混ざる鎖だけ：レートありの回の和（点）と無しの回の和（pt）と合計に入っている対局前の得点（点）{ ten, pt10, mo }＝「精算」とは呼ばない（対局前の得点・別の卓で本当の精算と違う） */
+  function mineWinV(v) {
+    const parts = v.parts || [v], on = new Set(mineV(v).people.map((p) => p.member_id));
+    const used = { ...v.used };
+    for (const { kind } of KINDS) used[kind] = parts.some((p) => p.used[kind]);
+    const perHide = parts.length > 1; // 途中でルールを変えた対局＝1枚の額は部ごとに違い得る（pt・レート）＝「1枚＝」を出さない
+    const live = parts.filter((p) => p.rows.some((x) => x.ok && !x.voided) || p.windows.some((x) => x.pt10 !== 0)); // 半荘も枚も無い部（ルールを入れ直しただけ）は混ざりに数えない
+    const mix = live.some((p) => (p.rate === null) !== (v.rate === null)); // 札の単位は最後の部で決まる＝それと違う部に中身が在れば（最後の部が空・取り消しだけでも）内訳の行を出す
+    const windows = v.windows.filter((w) => on.has(w.member_id)).map((w) => {
+      const ws = parts.map((p) => [p, p.windows.find((x) => x.member_id === w.member_id)]).filter((x) => x[1]);
+      const o = { ...w };
+      for (const { kind } of KINDS) o[kind] = ws.reduce((a, [, x]) => addS(a, x[kind] || 0), 0);
+      const moIn = (p, x) => (p.extrasOk && p.rate !== null && p.mochiRate !== null ? x.mochiYen : 0); // 対局前の得点が big に入っている分（lib tableView の mochiIn と同じ条件）
+      if (mix) o.split = ws.reduce((a, [p, x]) => (p.rate !== null ? { ...a, ten: addS(a.ten, addS(x.big, -moIn(p, x))), mo: addS(a.mo, moIn(p, x)) } : { ...a, pt10: addS(a.pt10, x.pt10) }), { ten: 0, pt10: 0, mo: 0 });
+      return o;
+    });
+    return { ...v, windows, seatPeople: [], used, perHide };
+  }
+  function mineMadoHtml(v) {
+    const p = (id, t) => '<p class="r-hint" id="' + id + '">' + t + '</p>';
+    const bu = v.rows.some((x) => x.ok && !x.voided && !MINE.has(x.hanchan_id)); // 一部の回だけ＝そろった回で、出していない物が在る
+    const chk = renderCheck(v); // 合わない訳の字だけ（✓ は出さない）
+    return renderWindows(mineWinV(v)) + (LG ? p('rMineLg', 'この卓だけの合計です') : '') + (bu ? p('rMineBu', '上の計は出ている回だけ、下の合計は出ていない回も入れた卓全部です') : '') + (chk.includes('r-check bad') ? chk : '');
   }
   // KAISENTAKU（司さん 12-14「1回戦って書いてるところの横に1卓も2卓も（ある卓分）ボタンを作って並べて見せれるように」）：見るだけのリーグの日
   //   回戦ごとに、その回戦に取り消していない半荘が在る卓の釦（HISTMINE の時はその人が座った卓だけ・座った卓が無い回戦は出さない）。選ぶ＝押した卓→開いた卓→1つ目
@@ -2032,7 +2060,7 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
   const perOf = (v, kind) => (kind === 'chip' ? R.chip_pt10 : kind === 'shugi' ? R.shugi_pt10 : (v.tableForSeisan || {})[kind + '_pt10']);
   function renderWindows(v) {
     // LGMOVEPT（lgmovept_sadame v1.4 §1・§4）：リーグの頁の卓＝窓の額はその日の全卓の和・家の卓でない人も同じ形で額を出す（12-13 司さん「リーグのここの表示も全部見せろ」LGCHIPALL・lib の away は画面で使わない）。renderCheck・精算の釦は元の v のまま
-    if (table && lgDay(table)) { const d = leagueDayWindows(st, table.table_id); if (d) v = { ...v, ...d }; }
+    if (!MINE && table && lgDay(table)) { const d = leagueDayWindows(st, table.table_id); if (d) v = { ...v, ...d }; }
     // 足し①（終えた部屋に送れていない点が在る）＝この端末の額は部屋の額と違う＝窓は名前だけと赤い1行（v4 止め4）
     if (closedHold()) return '<div class="r-mado" data-nmg>' + seatWin(v).map((w) => '<div class="r-w"><div class="r-w-name">' + N5(w.name) + '</div></div>').join('') + '</div><p class="r-check bad" id="rMadoNo">この端末の点の一部が部屋に入っていないので、額は出しません。</p>';
     // A18 §2：窓の数のどれか1つでも safe の外（lib の bigNg）＝窓全体を名前だけと帯にして額を出さない（fmt・sign・unit に null を渡さない）
@@ -2048,13 +2076,14 @@ export function mountRoom(el, { me, room, showShare, onShare, bar, page: first, 
       // CHIPUCHIWAKE（uchiwake_sadame v1.1・12-14 司さん）：合計の下に「ポイント」（半荘の点だけ）と「祝儀など」（合計−ポイント）の2行。! が在っても同じ（big に今数えている物の内訳）・他の卓の人の札にも出す
       const exBig = addS(w.big, -w.hanBig), sub = (cls, label, x) => '<div class="r-w-sub ' + cls + '"><span class="r-w-sl">' + label + '</span><span class="r-w-sv ' + (x === 0 ? 'zero' : sign(x)) + '">' + (ten ? fmt(x) : fmtPt(x) + '<small>pt</small>') + '</span></div>';
       h += sub('r-w-han', 'ポイント', w.hanBig) + sub('r-w-ex', '祝儀など', exBig);
+      if (w.split) h += '<div class="r-w-split">レートありの回 ' + fmt(w.split.ten) + '・レートなしの回 ' + fmtPt(w.split.pt10) + 'pt' + (w.split.mo ? '・対局前の得点 ' + fmt(w.split.mo) : '') + '</div>'; // HOMEHIST-A：レートの在る回と無い回が混ざる対局
       // LGZENIN（lgzenin_sadame v1.1）：この卓に居ない日の人（lib の other）＝名と日の額と家の卓の名だけ。± の行・［−］［＋］は出さない（祝儀はその人の卓で入れる＝違う卓に枚を書かない）
       if (w.other) { h += (w.other.label ? '<div class="r-w-home">' + esc(w.other.label) + '</div>' : '') + '</div>'; continue; }
       // ③-2：やきとりはチップと同じ行（chip → shugi → yaki）。1枚の pt10 は lib の tableForSeisan.yaki_pt10（lib と同じ数）
       for (const { kind, label } of KINDS) {
         if (!v.used[kind]) continue;
         const per = perOf(v, kind);
-        h += '<div class="r-w-k">' + label + '<span>1枚＝' + unit(per) + '</span></div><div class="r-w-row"><span class="r-w-pmg">' + // LGCHIPALL：［−］数［＋］は1つの塊（280 で［＋］だけ次の行へ落ちない）・入らない時は数の字を縮める（fitNums '.r-cnt'）
+        h += '<div class="r-w-k">' + label + (v.perHide ? '' : '<span>1枚＝' + unit(per) + '</span>') + '</div><div class="r-w-row"><span class="r-w-pmg">' + // LGCHIPALL：［−］数［＋］は1つの塊（280 で［＋］だけ次の行へ落ちない）・入らない時は数の字を縮める（fitNums '.r-cnt'）
           (shut() ? '' : '<button class="r-pm" data-m="' + esc(w.member_id) + '" data-k="' + kind + '" data-a="-1"' + pmOff + ' aria-label="' + esc(w.name) + 'の' + label + 'を減らす">−</button>') + // 終えた部屋は［−］［＋］を出さない
           '<span class="r-cnt">' + fmtCnt(w[kind]) + '</span>' +
           (shut() ? '' : '<button class="r-pm" data-m="' + esc(w.member_id) + '" data-k="' + kind + '" data-a="1"' + pmOff + ' aria-label="' + esc(w.name) + 'の' + label + 'を増やす">＋</button>') + '</span></div>'; // CHIPUCHIWAKE 直し2（12-14 司さん「赤丸のところいらんやろ」）：［−］［＋］の横の額は出さない（祝儀などの行が持つ）
